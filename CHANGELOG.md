@@ -4,6 +4,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-11
+
+**Note for crates.io users:** `0.8.1` was tagged in git but never published
+to crates.io and has no GitHub Release. `0.8.2` is therefore the first
+crates.io release after `0.8.0`, and upgrading from `0.8.0` also picks up
+everything listed under `[0.8.1]` below, including its
+**Changed (breaking)** section (private `min`/`max` fields on
+`TemperatureRange`, `DurationRange`, `PressureRange`, `RampRateRange` and
+`ParticleSizeRangeUm`; use the accessor methods instead).
+
 ### Added
 
 - Phase 40 integration envelope: added a deny-by-default policy whose only

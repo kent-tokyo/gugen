@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "gugen"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "chematic-core 1.3.4",
  "chematic-crystal 1.3.4",
