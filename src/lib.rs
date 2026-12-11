@@ -151,6 +151,7 @@ mod error;
 mod evidence;
 mod execution_record;
 mod frac;
+mod integration_envelope;
 mod literature_conditions;
 mod literature_evidence;
 #[cfg(feature = "literature_corpus")]
@@ -178,6 +179,7 @@ mod report;
 mod route_suitability;
 mod score;
 mod similarity;
+mod structure_fingerprint;
 mod target;
 mod thermodynamics;
 #[cfg(feature = "experimental_grammar")]
@@ -222,6 +224,10 @@ pub use execution_record::{
 #[cfg(feature = "serde")]
 pub use execution_record::{
     ExecutionRecordLoadMode, ExecutionRecordLoadReport, parse_execution_records,
+};
+pub use integration_envelope::{
+    INTEGRATION_MANIFEST_SCHEMA_VERSION, IntegrationAuditEnvelope, IntegrationEnvelopeError,
+    IntegrationManifestError, IntegrationMode, IntegrationPolicy, IntegrationSourceManifest,
 };
 pub use literature_conditions::{CuratedConditionRecord, InMemoryLiteratureConditionProvider};
 pub use literature_evidence::{
@@ -300,6 +306,10 @@ pub use score::{
 pub use similarity::{
     CompositionFingerprint, CompositionSimilarityIndex, SimilarityError, SimilarityMatch,
     SimilarityMaterial,
+};
+pub use structure_fingerprint::{
+    StructureFingerprintCollection, StructureFingerprintCollision, StructureFingerprintError,
+    StructureFingerprintRecord,
 };
 pub use target::{
     PhaseRequirement, PlanningConstraints, TargetMaterialView, TargetSpecification, TargetStructure,

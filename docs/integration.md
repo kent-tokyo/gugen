@@ -46,6 +46,43 @@ trait-boundary path below; Phase 16 (below) is what actually happened once
 the crate published, and it turned out narrower than the boundary was
 designed to eventually absorb -- see that section.
 
+## Competitive context envelope (Phase 40)
+
+`IntegrationPolicy` is a deny-by-default governance primitive for future
+network, similarity, ranking, and portfolio sidecars:
+
+- `IntegrationPolicy::default()` is `Disabled`; no competitive context is
+  accepted.
+- `IntegrationPolicy::audit_only()` permits non-mutating audit context only.
+- `allows_plan_mutation()` is always false in this contract. The policy cannot
+  select routes, reorder plans, change scores, or bypass safety gates.
+
+The policy is standalone and is not automatically attached to
+`Planner::plan`. Any future report-facing or recommendation-facing wiring
+requires the Phase 40 exit conditions and a separate patent/FTO review.
+
+`IntegrationSourceManifest` is the matching provenance boundary. It requires a
+schema version, source identifier, license note, dataset version, and opaque
+content digest. It records caller-supplied data identity only; it does not fetch
+or refresh data and does not establish a similarity, route, or performance
+claim.
+
+`IntegrationAuditEnvelope` combines the two records for display or logging,
+but its constructor rejects the disabled policy and its validation rejects any
+non-`AuditOnly` policy. It is not attached to `Planner::plan` automatically.
+
+## Opaque structure fingerprint boundary (Phase 41)
+
+`StructureFingerprintRecord` accepts only caller-supplied opaque values. Each
+record requires a material id, upstream representation name, fingerprint, and
+`IntegrationSourceManifest`. `StructureFingerprintCollection` provides stable
+ordering and collision auditing; it does not compare fingerprints or infer
+structure, symmetry, polymorphs, or properties. The boundary remains separate
+from `Planner` and `CompositionSimilarityIndex` until schematic's
+representation contract and the Phase 41 evidence/FTO gates are complete.
+Its `exact_match_ids` method is limited to representation-scoped identity
+lookup and returns every collision rather than selecting one record.
+
 ## `TargetMaterialView`: the boundary built while chematic-crystal was unavailable
 
 ```rust

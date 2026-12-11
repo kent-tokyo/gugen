@@ -1,7 +1,5 @@
 use crate::balance;
 use crate::composition::{Composition, Element};
-#[cfg(feature = "search_diagnostics")]
-use crate::error::require_finite;
 use crate::error::{ProviderError, Result};
 use crate::provider::PrecursorCatalog;
 use crate::reaction::{BalancedReaction, ReactionSpecies};
@@ -9,6 +7,11 @@ use crate::rejection::{RejectedCandidate, RejectionCode};
 use crate::target::PlanningConstraints;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+
+#[cfg(feature = "search_diagnostics")]
+mod diagnostics;
+#[cfg(feature = "search_diagnostics")]
+pub use diagnostics::{SearchDiagnosticTrace, TieBreakPolicy, search_precursor_sets_diagnostic};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -832,192 +835,6 @@ fn search_precursor_sets_core(
         budget_exhausted,
         gold_pushed_to_frontier,
         gold_pop_index,
-    })
-}
-
-/// Diagnostic-only, public tie-break selector (Phase 30.5,
-/// `search_diagnostics` feature) for [`search_precursor_sets_diagnostic`].
-/// Never accepted by `search_precursor_sets` itself, which always behaves
-/// exactly as it did before this type existed.
-#[cfg(feature = "search_diagnostics")]
-#[derive(Debug, Clone)]
-pub enum TieBreakPolicy {
-    /// T1: production's own real tie-break, unchanged.
-    IndexOrder,
-    /// T3: fused-rank-sum tie-break (`rank[id]` per generator, summed
-    /// across a state's chosen candidates -- smaller sum pops first).
-    FusionPrioritySum(BTreeMap<PrecursorId, f64>),
-    /// T4: marginal-target-element-coverage tie-break.
-    MarginalCoverage,
-}
-
-#[cfg(feature = "search_diagnostics")]
-impl TieBreakPolicy {
-    fn as_mode(&self) -> TieBreakMode<'_> {
-        match self {
-            TieBreakPolicy::IndexOrder => TieBreakMode::IndexOrder,
-            TieBreakPolicy::FusionPrioritySum(ranks) => TieBreakMode::FusionPrioritySum(ranks),
-            TieBreakPolicy::MarginalCoverage => TieBreakMode::MarginalCoverage,
-        }
-    }
-}
-
-/// Every currently-defined `RejectionCode` variant (`src/rejection.rs`).
-/// `RejectionCode` derives neither `Ord` nor `Hash`, so
-/// `search_precursor_sets_diagnostic`'s prune-count tally uses this fixed
-/// list plus `Vec::contains` rather than a `BTreeMap`/`HashMap` key --
-/// deliberately avoids adding a derive to an existing public type this
-/// phase does not otherwise touch.
-#[cfg(feature = "search_diagnostics")]
-const ALL_REJECTION_CODES: &[RejectionCode] = &[
-    RejectionCode::NoStoichiometricBalance,
-    RejectionCode::MissingTargetElement,
-    RejectionCode::ForbiddenElementPresent,
-    RejectionCode::PrecursorCountExceeded,
-    RejectionCode::UnsupportedByproductRequired,
-    RejectionCode::AtmosphereConflict,
-    RejectionCode::UserConstraintViolation,
-    RejectionCode::HazardPolicyBlocked,
-    RejectionCode::ThermodynamicDataUnavailable,
-    RejectionCode::SearchBudgetExhausted,
-    RejectionCode::DuplicatePlan,
-];
-
-/// Diagnostic-only result (Phase 30.5, `search_diagnostics` feature) --
-/// see `search_precursor_sets_diagnostic`'s own doc comment. Targeted at
-/// one caller-known "gold" precursor set rather than a general per-state
-/// pop log, which would be unboundedly large across a full factorial
-/// sweep over a real corpus.
-#[cfg(feature = "search_diagnostics")]
-#[derive(Debug, Clone)]
-pub struct SearchDiagnosticTrace {
-    pub recovered: bool,
-    pub budget_exhausted: bool,
-    pub states_popped: usize,
-    pub children_generated: usize,
-    pub complete_states_evaluated: usize,
-    pub balance_calls: usize,
-    /// `(RejectionCode, count)`, only codes that occurred at least once.
-    pub prune_counts: Vec<(RejectionCode, usize)>,
-    /// `false` only if `gold` names a `PrecursorId` not present anywhere
-    /// in `candidates` at all -- a benchmark-harness input error, not a
-    /// search-mechanism finding.
-    pub gold_present_in_candidates: bool,
-    pub gold_pushed_to_frontier: bool,
-    /// The `considered` value (1-indexed: "this was the Nth state
-    /// processed") at the moment gold's exact combination was popped and
-    /// survived the budget check. `None` if gold was never popped, or was
-    /// popped only after the budget was already exhausted.
-    pub gold_pop_index: Option<usize>,
-    /// Computed directly from `candidates`/`target`, not from the search
-    /// -- whether gold's own chosen candidates cover every target
-    /// element at all (independent of budget/order/tie-break).
-    pub gold_covers_all_target_elements: bool,
-    pub gold_accepted: bool,
-    /// The full accepted set this run produced (Phase 30.5 correction,
-    /// 2026-08-25) -- already computed internally as `core.accepted`
-    /// either way; exposing it lets a caller compute its own recovery
-    /// metrics (e.g. canonical composition-multiset identity, not just
-    /// exact-`PrecursorId`-set equality) without a second search call.
-    /// Read-only, benchmark-side use only -- does not change what
-    /// `search_precursor_sets_core` itself computes or accepts.
-    pub accepted: Vec<AcceptedPrecursorSet>,
-}
-
-/// Diagnostic-only (Phase 30.5, `search_diagnostics` feature): runs the
-/// exact same frontier mechanism `search_precursor_sets` uses
-/// (`search_precursor_sets_core`, shared, unchanged pruning/budget/dedup
-/// rules), under a caller-selected [`TieBreakPolicy`], tracing only what
-/// this phase's pre-registered questions need about one specific
-/// known-correct ("gold") precursor set.
-#[cfg(feature = "search_diagnostics")]
-pub fn search_precursor_sets_diagnostic(
-    target: &Composition,
-    candidates: &[PrecursorCandidate],
-    constraints: &PlanningConstraints,
-    budget: &crate::config::SearchBudget,
-    tie_break: &TieBreakPolicy,
-    gold: &[PrecursorId],
-) -> Result<SearchDiagnosticTrace> {
-    // Reject a non-finite fused rank explicitly at the public boundary,
-    // rather than relying on `TotalF64`'s `total_cmp`-based ordering to
-    // handle NaN/infinity gracefully inside the frontier. `TotalF64`
-    // remains sound either way (its `Eq`/`Ord` contract holds for any
-    // `f64` value, see its own doc comment) -- this check exists so a
-    // caller-supplied bad rank map fails loudly here instead of silently
-    // producing an unusual-but-technically-valid tie-break ordering deep
-    // inside the search.
-    if let TieBreakPolicy::FusionPrioritySum(ranks) = tie_break {
-        for &rank in ranks.values() {
-            require_finite("FusionPrioritySum rank", rank)?;
-        }
-    }
-
-    let gold_indices: Option<Vec<usize>> = {
-        let mut indices: Vec<usize> = candidates
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| gold.contains(&c.id))
-            .map(|(i, _)| i)
-            .collect();
-        indices.sort_unstable();
-        if indices.len() == gold.len() {
-            Some(indices)
-        } else {
-            None
-        }
-    };
-
-    let target_elements: BTreeSet<Element> = target.elements().collect();
-    let gold_covers_all_target_elements = gold_indices.as_ref().is_some_and(|indices| {
-        let covered: BTreeSet<Element> = indices
-            .iter()
-            .flat_map(|&i| candidates[i].composition.elements())
-            .collect();
-        target_elements.iter().all(|e| covered.contains(e))
-    });
-
-    let core = search_precursor_sets_core(
-        target,
-        candidates,
-        constraints,
-        budget,
-        &tie_break.as_mode(),
-        gold_indices.as_deref(),
-    )?;
-
-    let gold_id_set: BTreeSet<&PrecursorId> = gold.iter().collect();
-    let gold_accepted = core.accepted.iter().any(|a| {
-        a.precursors.len() == gold.len() && a.precursors.iter().all(|id| gold_id_set.contains(id))
-    });
-
-    let prune_counts: Vec<(RejectionCode, usize)> = ALL_REJECTION_CODES
-        .iter()
-        .map(|&code| {
-            let count = core
-                .rejected
-                .iter()
-                .filter(|r| r.reason_codes.contains(&code))
-                .count();
-            (code, count)
-        })
-        .filter(|&(_, count)| count > 0)
-        .collect();
-
-    Ok(SearchDiagnosticTrace {
-        recovered: gold_accepted,
-        budget_exhausted: core.budget_exhausted,
-        states_popped: core.considered,
-        children_generated: core.children_generated,
-        complete_states_evaluated: core.complete_states_evaluated,
-        balance_calls: core.balance_calls,
-        prune_counts,
-        gold_present_in_candidates: gold_indices.is_some(),
-        gold_pushed_to_frontier: core.gold_pushed_to_frontier,
-        gold_pop_index: core.gold_pop_index,
-        gold_covers_all_target_elements,
-        gold_accepted,
-        accepted: core.accepted,
     })
 }
 

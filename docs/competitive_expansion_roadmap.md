@@ -139,6 +139,70 @@ Remaining gate: obtain and license-clear the common corpus, run all systems
 under matched conditions, and publish ablations, uncertainty, resource
 conditions, and failure taxonomy.
 
+## Strengthened roadmap and priority order
+
+The implemented phases are standalone boundaries, not an integrated
+recommendation engine. Future work must follow this order:
+
+Phase 40 has its first safe slice implemented as `IntegrationPolicy`: the
+default is disabled, `AuditOnly` is non-mutating, and no policy mode can select
+routes or change Planner output.
+Its provenance slice, `IntegrationSourceManifest`, records a versioned source,
+license, dataset version, and opaque content digest, without fetching or
+updating data.
+`IntegrationAuditEnvelope` now combines that manifest with the policy only for
+non-mutating audit context; it cannot alter Planner output.
+
+1. **Governance and integration envelope (Phase 40).** Freeze data,
+   provenance, license, and FTO records; add only a deny-by-default,
+   report-compatible audit sidecar. It must not change Planner ordering or
+   select routes.
+2. **Structure-aware retrieval (Phase 41).** Add caller-supplied structure
+   fingerprints only after representation/license review. No symmetry or
+   polymorph inference, property prediction, or structure-derived claims.
+   Composition-only retrieval remains the boundary until held-out Recall@k/MRR
+   evidence exists. The upstream request for a bounded
+   `PeriodicStructure` geometry-fingerprint contract is tracked in
+   [chematic issue #509](https://github.com/kent-tokyo/chematic/issues/509).
+   The current safe slice is an opaque `StructureFingerprintRecord` plus
+   deterministic collision auditing and representation-scoped exact identity
+   lookup; it is not yet similarity retrieval.
+3. **Ranking calibration (Phase 42).** Add an offline harness only when
+   independent qualified execution records exist. Fixed ranking remains the
+   baseline; learned weights must be versioned, reproducible, calibrated, and
+   able to abstain.
+4. **Portfolio integration (Phase 43).** Attach diversity and coverage audits
+   without changing chemical validity, safety gates, route selection, or
+   Planner ordering. Require diversity/Recall@k regression evidence.
+5. **Process and hazard evidence (Phase 44).** Improve cited observations for
+   conditions, hazards, yield, and kinetics with uncertainty and conflict
+   fields. Do not impute conditions, clear hazards, predict yield/kinetics, or
+   emit success probabilities.
+6. **Matched comparative harness (Phase 45).** Run pinned competitors only on
+   a common license-cleared corpus with matched resources, preregistered
+   splits, ablations, uncertainty, and failure taxonomy.
+7. **Conditional Planner integration (Phase 46).** Integrate only the
+   individually cleared outputs, initially as an opt-in audit sidecar. Route
+   selection, ranking changes, and recommendation-facing behavior require new
+   claim charts and an explicit rollback path.
+
+### Limitations that remain contractual
+
+- Reaction-network data is caller-supplied; gugen does not fetch or update a
+  large materials database.
+- Similarity is composition-only; it does not infer structure, polymorphs, or
+  properties.
+- Ranking is fixed and transparent; it has no learning, calibration, or
+  experimental-result connection.
+- Portfolio/Pareto is a generic selection and audit primitive, not chemical
+  route selection.
+- Phase 39 is protocol metadata and leakage auditing only; it does not execute
+  competitor libraries.
+- Process conditions, hazards, yield, kinetics, and success probability remain
+  weak or unresolved and are not silently inferred.
+- Planner-facing reaction-network integration remains blocked by incomplete
+  jurisdiction-specific patent/FTO review.
+
 ## Non-goals and invariants
 
 - No online data fetching or API credentials in gugen core.

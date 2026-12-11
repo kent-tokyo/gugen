@@ -694,107 +694,15 @@ impl Planner {
             }
         }
 
-        // Phase 15B: separate NotRecommended plans out *before* ranking so
-        // SearchBudget::max_plans_returned's overflow message (below) only
-        // ever counts recommendable plans -- it must never describe a plan
-        // that was actually excluded for a stated reason as merely
-        // "omitted by budget." Route families absent from `route_suitability`
-        // (no provider configured, or that family's assess() call failed)
-        // are treated as InsufficientEvidence by construction: `.find(..)`
-        // returns `None`, so nothing is filtered -- identical to pre-15B
-        // behavior whenever no provider is configured.
-        let mut not_recommended = Vec::new();
-        if !route_suitability.is_empty() {
-            let mut kept = Vec::with_capacity(plans.len());
-            for plan in plans {
-                let assessment = route_suitability
-                    .iter()
-                    .find(|a| a.route_family == plan.route_family);
-                match assessment {
-                    Some(assessment)
-                        if derive_recommendation(assessment)
-                            == RouteRecommendation::NotRecommended =>
-                    {
-                        let contradicting_findings = assessment
-                            .findings
-                            .iter()
-                            .filter(|f| f.verdict == SuitabilityVerdict::Contradicts)
-                            .cloned()
-                            .collect();
-                        not_recommended.push(NotRecommendedPlan {
-                            plan,
-                            contradicting_findings,
-                        });
-                    }
-                    _ => kept.push(plan),
-                }
-            }
-            plans = kept;
-        }
-
-        // Explicit abstention (not an empty success) when every generated
-        // plan was excluded above -- `applicability` is deliberately left
-        // untouched (that's a claim about domain fit, not about whether
-        // current evidence favors any specific route), so this uses the
-        // same `unresolved` channel `abstain()` already uses for its own
-        // abstention case, not a new signal.
-        let mut unresolved = Vec::new();
-        if plans.is_empty() && !not_recommended.is_empty() {
-            unresolved.push(UnresolvedRequirement {
-                description: "route selection".to_string(),
-                reason: format!(
-                    "every generated plan ({} total) was excluded as NotRecommended by \
-                    route-suitability findings with strong, uncontested contradicting \
-                    evidence -- see not_recommended for the specific plans and findings; \
-                    an explicit abstention, not an absence of valid chemistry",
-                    not_recommended.len()
-                ),
-            });
-        }
-
-        // Deterministic descending rank; ties break on plan_id so ordering
-        // never depends on catalog/accepted-set iteration order (AGENTS.md
-        // §21.4).
-        plans.sort_by(|a, b| {
-            b.score
-                .total_ranking_score
-                .value()
-                .partial_cmp(&a.score.total_ranking_score.value())
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.plan_id.0.cmp(&b.plan_id.0))
-        });
-
-        let max_plans = self.config.search_budget.max_plans_returned;
-        let mut rejected_candidates = outcome.rejected;
-        let overflow = plans.len().saturating_sub(max_plans);
-        if overflow > 0 {
-            rejected_candidates.push(RejectedCandidate {
-                precursors: vec![],
-                reason_codes: vec![RejectionCode::SearchBudgetExhausted],
-                explanation: format!(
-                    "{overflow} additional valid plan(s) were found but are not \
-                    included: only the top {max_plans} by total_ranking_score are \
-                    returned (SearchBudget::max_plans_returned)"
-                ),
-            });
-        }
-        plans.truncate(max_plans);
-
-        Ok(SynthesisPlanningReport {
-            schema_version: SCHEMA_VERSION,
-            target: TargetSummary {
-                composition: composition.clone(),
-                structure_present: target.structure.is_some(),
-                desired_phase: target.desired_phase.as_ref().map(|p| p.phase_name.clone()),
-            },
+        finalize_report(ReportFinalizationInput {
+            target,
             applicability,
             route_suitability,
             plans,
-            not_recommended,
-            rejected_candidates,
-            unresolved,
+            rejected_candidates: outcome.rejected,
             warnings,
             provenance,
+            max_plans: self.config.search_budget.max_plans_returned,
         })
     }
 
@@ -814,6 +722,124 @@ impl Planner {
             enabled_features: enabled_features(),
         }
     }
+}
+
+/// Inputs to the final, non-provider-dependent report assembly phase.
+struct ReportFinalizationInput<'a> {
+    target: &'a TargetSpecification,
+    applicability: ApplicabilityAssessment,
+    route_suitability: Vec<RouteSuitabilityAssessment>,
+    plans: Vec<SynthesisPlan>,
+    rejected_candidates: Vec<RejectedCandidate>,
+    warnings: Vec<PlanningWarning>,
+    provenance: PlanningProvenance,
+    max_plans: usize,
+}
+
+/// Applies route-suitability filtering, deterministic ranking, and the report
+/// result budget after candidate plans have been built. Keeping this phase
+/// separate makes it harder for evidence/provider changes to accidentally
+/// alter the finalization contract.
+fn finalize_report(input: ReportFinalizationInput<'_>) -> Result<SynthesisPlanningReport> {
+    let ReportFinalizationInput {
+        target,
+        applicability,
+        route_suitability,
+        mut plans,
+        mut rejected_candidates,
+        warnings,
+        provenance,
+        max_plans,
+    } = input;
+    // Phase 15B: exclude NotRecommended plans before applying the output
+    // budget, so the overflow warning cannot misdescribe an excluded plan.
+    let mut not_recommended = Vec::new();
+    if !route_suitability.is_empty() {
+        let mut kept = Vec::with_capacity(plans.len());
+        for plan in plans {
+            let assessment = route_suitability
+                .iter()
+                .find(|assessment| assessment.route_family == plan.route_family);
+            match assessment {
+                Some(assessment)
+                    if derive_recommendation(assessment) == RouteRecommendation::NotRecommended =>
+                {
+                    let contradicting_findings = assessment
+                        .findings
+                        .iter()
+                        .filter(|finding| finding.verdict == SuitabilityVerdict::Contradicts)
+                        .cloned()
+                        .collect();
+                    not_recommended.push(NotRecommendedPlan {
+                        plan,
+                        contradicting_findings,
+                    });
+                }
+                _ => kept.push(plan),
+            }
+        }
+        plans = kept;
+    }
+
+    let unresolved = if plans.is_empty() && !not_recommended.is_empty() {
+        vec![UnresolvedRequirement {
+            description: "route selection".to_string(),
+            reason: format!(
+                "every generated plan ({} total) was excluded as NotRecommended by \
+                route-suitability findings with strong, uncontested contradicting \
+                evidence -- see not_recommended for the specific plans and findings; \
+                an explicit abstention, not an absence of valid chemistry",
+                not_recommended.len()
+            ),
+        }]
+    } else {
+        Vec::new()
+    };
+
+    // Deterministic descending rank; ties break on plan_id.
+    plans.sort_by(|left, right| {
+        right
+            .score
+            .total_ranking_score
+            .value()
+            .partial_cmp(&left.score.total_ranking_score.value())
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.plan_id.0.cmp(&right.plan_id.0))
+    });
+
+    let overflow = plans.len().saturating_sub(max_plans);
+    if overflow > 0 {
+        rejected_candidates.push(RejectedCandidate {
+            precursors: vec![],
+            reason_codes: vec![RejectionCode::SearchBudgetExhausted],
+            explanation: format!(
+                "{overflow} additional valid plan(s) were found but are not included: only the \
+                top {max_plans} by total_ranking_score are returned \
+                (SearchBudget::max_plans_returned)"
+            ),
+        });
+    }
+    plans.truncate(max_plans);
+
+    Ok(SynthesisPlanningReport {
+        schema_version: SCHEMA_VERSION,
+        target: TargetSummary {
+            composition: target.composition.clone(),
+            structure_present: target.structure.is_some(),
+            desired_phase: target
+                .desired_phase
+                .as_ref()
+                .map(|phase| phase.phase_name.clone()),
+        },
+        applicability,
+        route_suitability,
+        plans,
+        not_recommended,
+        rejected_candidates,
+        unresolved,
+        warnings,
+        provenance,
+    })
 }
 
 fn enabled_features() -> Vec<String> {
