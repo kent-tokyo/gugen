@@ -436,7 +436,7 @@ with its reason code.
      explainable diagnostics    synthesis/process planning
 ```
 
-gugen depends on the published `chematic-crystal` 1.0.9 for periodic
+gugen depends on the published `chematic-crystal` 1.3 for periodic
 structure types (see [`docs/integration.md`](docs/integration.md)).
 `mikiwame` is published
 and integrated as an optional, off-by-default `mikiwame` feature

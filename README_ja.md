@@ -396,7 +396,7 @@ mechanochemicalなplanの再粉砕後annealも同じ条件で付与されてい�
      explainable diagnostics    synthesis/process planning
 ```
 
-gugenは公開済みの`chematic-crystal` 1.0.9に周期構造の型を依存しています
+gugenは公開済みの`chematic-crystal` 1.3に周期構造の型を依存しています
 （詳細は [`docs/integration.md`](docs/integration.md)）。`mikiwame`も公開済みで、
 optionalな`mikiwame`機能（`cargo build --features mikiwame`、デフォルト無効）
 として構造診断結果をgugen側の警告・confidenceに変換できますが、`Planner::plan`

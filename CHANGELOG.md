@@ -4,6 +4,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
 - Phase 40 integration envelope: added a deny-by-default policy whose only
   non-disabled mode is audit-only context; it cannot mutate Planner output or
   select routes.
@@ -21,6 +23,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Internal refactoring: extracted Planner report finalization and
   feature-gated precursor search diagnostics without changing the public API
   or production frontier behavior.
+
+### Changed
+
+- Updated dependencies (`cargo update`). This resolves the `cargo audit`
+  warning for `rustix` 1.1.4 (RUSTSEC-2026-0486, unsound; now 1.1.6), which
+  reached gugen only through dev-dependencies.
+- Raised the optional `chematic-crystal` integration dependency and the
+  `chematic-core` dev-dependency to 1.3.4. No adapter code change was
+  needed, and the MSRV stays Rust 1.88. `docs/integration.md` now
+  describes what 1.3.x adds (POSCAR I/O, `CompositionSummary`, geometry
+  fingerprints) and what it still lacks (no CIF parser, no symmetry).
 
 ## [0.8.1] - 2026-09-08
 
