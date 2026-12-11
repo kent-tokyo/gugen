@@ -14,18 +14,18 @@
 （evidence）・仮定（assumption）・未確定条件（unresolved）を明示したまま、
 機械可読な形で返します。実験の成功を保証するものではありません。
 
-> **ステータス：v0.8.1 公開済み**（競争力拡張の境界API、manifest検証、
-> 候補品質の強化。詳細はCHANGELOG.md参照）。
+> **ステータス：v0.8.2 公開済み**（統合・出典envelope、構造fingerprint境界、
+> 依存更新。詳細はCHANGELOG.md参照）。
 > [crates.io](https://crates.io/crates/gugen) /
 > [docs.rs](https://docs.rs/gugen) /
-> [v0.8.1リリース](https://github.com/kent-tokyo/gugen/releases/tag/v0.8.1)。
-> v0.8.1ではオフラインのreaction-network取り込み、組成検索、固定式の
-> ranking/portfolio境界、比較protocol検証を追加しました。
-> また`SolidThermodynamicEntry`の検証バイパス問題を解消し
-> （`BalancedReaction`/`ReactionSpecies`と同じ手法でフィールドを非公開化）、
-> experimental機能`HydroxideToOxideGrammar`のガード漏れバグを修正し、
-> `process.rs`の条件競合解決ロジックを独立ファイルへ分離しました
-> （公開APIへの影響なし）。破壊的変更の全リストと移行方法については
+> [v0.8.2リリース](https://github.com/kent-tokyo/gugen/releases/tag/v0.8.2)。
+> v0.8.2ではPhase 40の監査専用の統合・出典envelopeと、Phase 41の
+> 呼び出し側提供の構造fingerprint境界を追加し、依存を更新しました
+> （`rustix`の勧告対応、`chematic-crystal` 1.3を含む）。また、タグのみで
+> crates.ioに公開されなかったv0.8.1の変更（オフラインのreaction-network
+> 取り込み、組成検索、固定式のranking/portfolio境界、比較protocol検証、
+> 工程範囲型の`min`/`max`フィールド非公開化〔破壊的変更〕）を含む
+> 最初のcrates.ioリリースです。破壊的変更の全リストと移行方法については
 > [`CHANGELOG.md`](CHANGELOG.md)を参照してください。
 
 ## ブラウザで試す

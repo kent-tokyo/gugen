@@ -15,19 +15,19 @@ solid-state process plans — each with its evidence, assumptions, and
 unresolved conditions kept explicit and machine-readable. It does not
 predict experimental success.
 
-> **Status: v0.8.1 published** (competitive-boundary APIs, manifest
-> validation, and candidate hardening -- see CHANGELOG.md).
+> **Status: v0.8.2 published** (integration/provenance envelopes,
+> structure-fingerprint boundary, and dependency updates -- see CHANGELOG.md).
 > [crates.io](https://crates.io/crates/gugen) /
-> [docs.rs](https://docs.rs/gugen) / [v0.8.1 release](https://github.com/kent-tokyo/gugen/releases/tag/v0.8.1).
-> v0.8.1 adds offline reaction-network ingestion, composition retrieval,
-> fixed ranking/portfolio boundaries, and comparative-protocol validation.
-> It also closes a validation-bypass gap in `SolidThermodynamicEntry`
-> (private fields, matching the `BalancedReaction`/`ReactionSpecies`
-> precedent), fixes a grammar-guard bug in the experimental
-> `HydroxideToOxideGrammar`, and moves `process.rs`'s
-> condition-conflict-resolution code into its own file (no public API
-> change). See [`CHANGELOG.md`](CHANGELOG.md) for the full
-> breaking-change list and migration notes.
+> [docs.rs](https://docs.rs/gugen) / [v0.8.2 release](https://github.com/kent-tokyo/gugen/releases/tag/v0.8.2).
+> v0.8.2 adds the Phase 40 audit-only integration/provenance envelopes and
+> the Phase 41 caller-supplied structure-fingerprint boundary, and updates
+> dependencies (including a `rustix` advisory fix and `chematic-crystal`
+> 1.3). It is also the first crates.io release of the v0.8.1 changes
+> (v0.8.1 was tagged but not published): offline reaction-network
+> ingestion, composition retrieval, fixed ranking/portfolio boundaries,
+> comparative-protocol validation, and private `min`/`max` fields on the
+> process range types (breaking). See [`CHANGELOG.md`](CHANGELOG.md) for
+> the full breaking-change list and migration notes.
 
 ## Try it in your browser
 

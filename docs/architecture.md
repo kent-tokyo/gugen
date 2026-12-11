@@ -1,6 +1,6 @@
 # Architecture (current design)
 
-The original Phase 0 design has been extended through v0.8.1. This file
+The original Phase 0 design has been extended through v0.8.2. This file
 describes current module boundaries; detailed phase evidence remains in the
 individual audit documents.
 
