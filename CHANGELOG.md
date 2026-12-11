@@ -4,6 +4,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Phase 40 integration envelope: added a deny-by-default policy whose only
+  non-disabled mode is audit-only context; it cannot mutate Planner output or
+  select routes.
+- Phase 40 provenance envelope: added a versioned caller-supplied source
+  manifest requiring source, license, dataset-version, and content-digest
+  fields, with post-deserialization validation.
+- Phase 40 audit envelope: added `IntegrationAuditEnvelope`, which combines
+  the policy and provenance manifest only under `AuditOnly` and cannot mutate
+  Planner output.
+- Phase 41 fingerprint boundary: added opaque, caller-supplied structure
+  fingerprint records with explicit representation/provenance validation and
+  deterministic collision auditing. It also provides representation-scoped
+  exact identity lookup; no similarity, structure inference, or retrieval
+  ranking is enabled.
+- Internal refactoring: extracted Planner report finalization and
+  feature-gated precursor search diagnostics without changing the public API
+  or production frontier behavior.
+
 ## [0.8.1] - 2026-09-08
 
 ### Added
