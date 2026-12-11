@@ -3,27 +3,32 @@
 ## Status
 
 Verified 2026-08-13; mikiwame re-verified 2026-08-14; chematic-crystal
-re-verified 2026-09-08 (dependency update, against the real published 1.0.9
+re-verified 2026-09-08 (against the published 1.0.9 source) and again
+2026-12-11 (dependency update to 1.3.4, against the real published 1.3.4
 source, not docs.rs summaries alone).
 
-- **chematic-crystal**: published to crates.io as 1.0.9 on 2026-09-08
-  (`kent-tokyo`). It is a **pure geometry** crate: `Lattice`,
+- **chematic-crystal**: published to crates.io by `kent-tokyo`; gugen
+  requires 1.3.4 or later within 1.x (first required 1.0.9 on 2026-09-08).
+  It is a **pure geometry** crate: `Lattice`,
   `PeriodicSite`/`SiteSpecies`/`Occupancy`, `PeriodicStructure`, neighbor/
-  displacement/supercell math. Confirmed directly from the vendored
-  source (`~/.cargo/registry/src/**/chematic-crystal-1.0.9/`), not
-  guessed: **no symmetry** (space groups, Wyckoff positions, Niggli
-  reduction), **no CIF parser**, **no composition-from-formula
-  prediction**, **no polymorph identification**, and no `Composition` or
-  structure-provenance type of its own (its own doc comment states this
-  scope explicitly). This is narrower than AGENTS.md §5's original sketch
-  (`PeriodicStructure`/`Lattice`/`PeriodicSite`/`composition`/`structure
-  provenance`) in two respects -- no `composition` type, no provenance
-  type -- but not a "significant divergence" triggering the AGENTS.md §28
-  stop-and-report condition below: gugen's own `Composition` type already
-  covers the first, and `PlanningEvidence.source_id` already covers the
-  second. Phase 16 (`src/chematic_crystal_adapter.rs`) consumes it as an
-  optional feature-gated bridge to `mikiwame` -- see the mikiwame section
-  below for what that bridge does and does not unblock.
+  displacement/supercell math. Since 1.0.9 it has also gained a
+  VASP POSCAR/CONTCAR reader/writer (`poscar::parse_poscar`), a
+  per-cell occupancy-weighted `PeriodicStructure::composition()` summary
+  (`CompositionSummary`, element amounts only), and a deterministic
+  `geometry_fingerprint`. Confirmed directly from the vendored source
+  (`~/.cargo/registry/src/**/chematic-crystal-1.3.4/`), not guessed: still
+  **no symmetry** (space groups, Wyckoff positions, Niggli reduction),
+  **no CIF parser**, **no composition-from-formula prediction**, **no
+  polymorph identification**, and no structure-provenance type of its own
+  (its own crate doc states this scope explicitly). `CompositionSummary`
+  is a read-only per-structure tally, not a formula/stoichiometry type, so
+  gugen keeps its own `Composition`; `PlanningEvidence.source_id` still
+  covers provenance. Neither gap is a "significant divergence" triggering
+  the AGENTS.md §28 stop-and-report condition below. Phase 16
+  (`src/chematic_crystal_adapter.rs`) consumes it as an optional
+  feature-gated bridge to `mikiwame` -- see the mikiwame section below for
+  what that bridge does and does not unblock. The adapter needed no code
+  change for 1.3.4.
 - **mikiwame**: published to crates.io as of 2026-08-14 (`mikiwame`
   v0.1.0, `kent-tokyo`). Phase 6 consumes it as an optional feature-gated
   adapter (`src/mikiwame_adapter.rs`) — see below for the implemented
