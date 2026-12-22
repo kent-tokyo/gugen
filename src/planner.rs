@@ -1,12 +1,11 @@
 use crate::composition::Element;
-use crate::condition_precedents::{
-    ConditionPrecedent, ProcessPrecedent, apply_condition_precedents,
-};
+use crate::condition_precedents::ProcessPrecedent;
 use crate::config::PlanningConfig;
 use crate::error::{ProviderError, Result};
-use crate::evidence::{EvidenceKind, EvidenceScope, EvidenceStrength, PlanningEvidence};
-use crate::precursor::{PrecursorId, PrecursorSelection, search_precursor_sets};
-use crate::process::{RouteFamily, applicable_route_family_templates};
+use crate::precursor::{
+    AcceptedPrecursorSet, PrecursorId, PrecursorSelection, search_precursor_sets,
+};
+use crate::process::{ProcessTemplateResult, RouteFamily, applicable_route_family_templates};
 use crate::provenance::PlanningProvenance;
 use crate::provider::{
     LiteratureEvidenceProvider, PrecursorCatalog, PriorExperimentEvidenceProvider,
@@ -24,6 +23,12 @@ use crate::route_suitability::{
 };
 use crate::score::{ranking_weights_digest, score_plan};
 use crate::target::TargetSpecification;
+
+mod enrichment;
+use enrichment::{
+    competing_phase_evidence, literature_route_evidence, precedent_evidence,
+    prior_experiment_route_evidence, reaction_energy_evidence, route_suitability_assessments,
+};
 
 /// Orchestrates every subsystem built in Phases 2-5 into the single public
 /// entry point AGENTS.md §18 illustrates: catalog lookup, bounded precursor
@@ -269,42 +274,12 @@ impl Planner {
         }
 
         // Phase 15A: computed once per report, independent of which
-        // precursor sets get accepted below -- suitability is a
-        // (target, route_family) property, not a per-plan one. Correlate a
-        // specific SynthesisPlan back to its assessment via
-        // SynthesisPlan.route_family. Same two variants
-        // applicable_route_family_templates calls unconditionally
-        // (process.rs); update both together if a third route family is
-        // ever added.
-        let mut route_suitability = Vec::new();
-        if let Some(provider) = &self.route_suitability_provider {
-            // Exhaustive, wildcard-free match purely to fail to compile
-            // the moment `RouteFamily` gains a new variant -- the array
-            // literal below can't enforce that on its own. See the
-            // identical assertion in `process.rs`'s
-            // `applicable_route_family_templates`.
-            let _ = |rf: RouteFamily| match rf {
-                RouteFamily::ConventionalSolidState | RouteFamily::Mechanochemical => {}
-            };
-            for route_family in [
-                RouteFamily::ConventionalSolidState,
-                RouteFamily::Mechanochemical,
-            ] {
-                match provider.assess(composition, route_family) {
-                    Ok(findings) => route_suitability.push(RouteSuitabilityAssessment {
-                        route_family,
-                        findings,
-                    }),
-                    Err(err) => warnings.push(PlanningWarning {
-                        message: format!(
-                            "route suitability provider failed for {route_family:?}, \
-                            continuing without it: {err}"
-                        ),
-                        severity: WarningSeverity::Info,
-                    }),
-                }
-            }
-        }
+        // precursor sets get accepted below.
+        let route_suitability = route_suitability_assessments(
+            self.route_suitability_provider.as_deref(),
+            composition,
+            &mut warnings,
+        );
 
         let outcome = search_precursor_sets(
             composition,
@@ -378,319 +353,17 @@ impl Planner {
                 .as_ref()
                 .map(|provider| provider.precedents(target, &precursors));
 
-            for mut template in applicable_route_family_templates(composition, accepted) {
-                let mut evidence = std::mem::take(&mut template.evidence);
-                let mut provider_warnings = Vec::new();
-                let mut condition_conflicts = Vec::new();
-                let process_evidence_provider_consulted = self.process_evidence_provider.is_some();
-
-                if let (Some(cached_energy), Some(cached_phases)) =
-                    (&reaction_energy_cache, &competing_phases_cache)
-                {
-                    match cached_energy.clone() {
-                        Ok(Some(energy)) => evidence.push(PlanningEvidence {
-                            kind: EvidenceKind::ThermodynamicData,
-                            source_id: None,
-                            statement: format!(
-                                "reaction energy {:.4} eV/atom from the configured \
-                            ThermodynamicProvider",
-                                energy.value_ev_per_atom()
-                            ),
-                            strength: EvidenceStrength::Moderate,
-                            applicable_to: EvidenceScope::ExactTarget,
-                            limitations: vec![
-                                "a raw reaction energy is not converted into a favorability \
-                                judgment: thermodynamic favorability is not experimental \
-                                likelihood (AGENTS.md §4.3)"
-                                    .to_string(),
-                            ],
-                        }),
-                        Ok(None) => {}
-                        Err(err) => provider_warnings.push(PlanningWarning {
-                            message: format!(
-                                "thermodynamic provider failed for this candidate, \
-                            continuing without its data: {err}"
-                            ),
-                            severity: WarningSeverity::Info,
-                        }),
-                    }
-
-                    // Phase 13: context-only, same as reaction_energy above --
-                    // never folded into score.rs's numeric scoring (AGENTS.md
-                    // §4.3, ThermodynamicProvider::competing_phases's own doc
-                    // comment).
-                    //
-                    // `competing_phases` is a target-only query (no reaction
-                    // in its signature) -- a provider's honest answer can
-                    // include this specific plan's own precursors/byproducts,
-                    // since they're real phases in the same chemical system.
-                    // But labeling a plan's own reaction participants as
-                    // "competing" with it, on the evidence attached to that
-                    // *same* plan, would be a false-confidence-shaped claim
-                    // (AGENTS.md §21 audit) -- so anything exactly matching
-                    // this reaction's own reactants/products is filtered out
-                    // here, where the reaction is in scope, rather than in
-                    // the provider (which reasonably has no reaction to
-                    // compare against).
-                    let this_reaction_species: Vec<_> = accepted
-                        .reaction
-                        .reactants()
-                        .iter()
-                        .chain(accepted.reaction.products())
-                        .map(|s| s.composition.clone())
-                        .collect();
-                    match cached_phases.clone() {
-                        Ok(phases) => {
-                            let phases: Vec<_> = phases
-                                .into_iter()
-                                .filter(|p| !this_reaction_species.contains(&p.composition))
-                                .collect();
-                            if !phases.is_empty() {
-                                evidence.push(PlanningEvidence {
-                                    kind: EvidenceKind::ThermodynamicData,
-                                    source_id: None,
-                                    statement: format!(
-                                        "{} competing phase(s) with known formation energy \
-                                        reported near this target composition by the \
-                                        configured ThermodynamicProvider, excluding this \
-                                        plan's own precursors and reaction products",
-                                        phases.len()
-                                    ),
-                                    strength: EvidenceStrength::Weak,
-                                    applicable_to: EvidenceScope::ExactTarget,
-                                    limitations: vec![
-                                        "competing-phase energetics do not account for \
-                                        kinetics, particle size, or atmosphere, and are not \
-                                        converted into a selectivity judgment (AGENTS.md §4.3)"
-                                            .to_string(),
-                                    ],
-                                });
-                            }
-                        }
-                        Err(err) => provider_warnings.push(PlanningWarning {
-                            message: format!(
-                                "thermodynamic provider's competing-phase lookup failed for \
-                            this candidate, continuing without it: {err}"
-                            ),
-                            severity: WarningSeverity::Info,
-                        }),
-                    }
-                }
-
-                if let Some(cached_precedents) = &precedents_cache {
-                    match cached_precedents.clone() {
-                        Ok(precedents) => {
-                            let mut all_conditions: Vec<ConditionPrecedent> = Vec::new();
-                            for precedent in precedents {
-                                // An empty description means this precedent has nothing
-                                // prose-only to add (Phase 10's literature condition
-                                // provider, for one) -- pushing a blank statement as
-                                // evidence would be noise, not information.
-                                if !precedent.description.is_empty() {
-                                    evidence.push(PlanningEvidence {
-                                        kind: EvidenceKind::UserProvidedPrecedent,
-                                        source_id: None,
-                                        statement: precedent.description,
-                                        strength: EvidenceStrength::Weak,
-                                        applicable_to: EvidenceScope::SimilarMaterial,
-                                        limitations: vec![
-                                            "this precedent's free-text description alone \
-                                            carries no structured method/condition detail"
-                                                .to_string(),
-                                        ],
-                                    });
-                                }
-                                all_conditions.extend(precedent.conditions);
-                            }
-                            // Phase 10: splice any structured, cited condition data into
-                            // this template's still-unresolved Heat steps before scoring,
-                            // rather than only ever adding free-text evidence that never
-                            // changes what's actually planned. Phase 19: every matching
-                            // precedent across every returned ProcessPrecedent is
-                            // collected first and applied in one order-independent call,
-                            // rather than one ProcessPrecedent at a time -- calling this
-                            // once per precedent let whichever one happened to run first
-                            // silently win any field two precedents both supplied.
-                            let (condition_evidence, conflicts) =
-                                apply_condition_precedents(&mut template.steps, &all_conditions);
-                            evidence.extend(condition_evidence);
-                            condition_conflicts.extend(conflicts);
-                        }
-                        Err(err) => provider_warnings.push(PlanningWarning {
-                            message: format!(
-                                "process evidence provider failed for this candidate, \
-                            continuing without its data: {err}"
-                            ),
-                            severity: WarningSeverity::Info,
-                        }),
-                    }
-                }
-
-                let assessment = score_plan(
-                    composition,
-                    &applicability,
-                    Some(&accepted.reaction),
-                    &template.steps,
-                    &evidence,
-                    process_evidence_provider_consulted,
-                    &condition_conflicts,
-                    template.route_family,
-                    &self.config.ranking_weights,
-                );
-
-                // v0.4.0 Integration: looked up *after* score_plan has
-                // already run and returned, deliberately -- this evidence
-                // is never a score_plan input (it isn't in that call's
-                // argument list at all, unlike `evidence`/
-                // `condition_conflicts`/`process_evidence_provider_consulted`
-                // above), so nothing about its ordering here can affect
-                // `assessment`. Restricted to ConventionalSolidState even
-                // though `LiteratureObservationCorpusProvider` already
-                // enforces the same restriction internally -- checked at
-                // this call site too, so the "never applied to
-                // Mechanochemical" claim doesn't rely on any one
-                // implementation's internals alone.
-                let mut literature_evidence = None;
-                if template.route_family == RouteFamily::ConventionalSolidState
-                    && let Some(provider) = &self.literature_evidence_provider
-                {
-                    let precursor_compositions: Vec<_> = accepted
-                        .reaction
-                        .reactants()
-                        .iter()
-                        .map(|s| s.composition.clone())
-                        .collect();
-                    match provider.route_evidence(
-                        composition,
-                        template.route_family,
-                        &precursor_compositions,
-                    ) {
-                        Ok(Some(route_evidence)) => {
-                            let found = &route_evidence.assessment;
-                            // Always disclosed, not just for the
-                            // Conflict/shape-diversity cases -- a clean
-                            // unanimous Agreement is exactly the result
-                            // most likely to be misread as "the corpus
-                            // endorses this temperature" if it were the
-                            // one case left silent (pre-commit advisor
-                            // review finding).
-                            provider_warnings.push(PlanningWarning {
-                                message: format!(
-                                    "literature evidence for this exact route: {} \
-                                        independent DOI(s) found{}{} -- reference-only, \
-                                        never applied to conditions or score",
-                                    found.independent_doi_count(),
-                                    if found.has_multiple_operation_shapes {
-                                        ", with differing reported step counts across \
-                                            DOIs"
-                                    } else {
-                                        ""
-                                    },
-                                    if found.has_any_conflict() {
-                                        ", including a field-level disagreement among \
-                                            independent DOIs"
-                                    } else {
-                                        ""
-                                    },
-                                ),
-                                severity: WarningSeverity::Info,
-                            });
-                            literature_evidence = Some(route_evidence);
-                        }
-                        Ok(None) => {}
-                        Err(err) => provider_warnings.push(PlanningWarning {
-                            message: format!(
-                                "literature evidence provider failed for this candidate, \
-                                    continuing without it: {err}"
-                            ),
-                            severity: WarningSeverity::Info,
-                        }),
-                    }
-                }
-
-                // Phase 26: same reasoning as the literature-evidence
-                // lookup above -- looked up after score_plan has already
-                // run and returned, never a score_plan input. Unlike
-                // literature evidence, not restricted to
-                // ConventionalSolidState: route_family is already part
-                // of the match key, so cross-family leakage can't
-                // happen regardless of which route families this
-                // provider is asked about.
-                let mut prior_experiment_evidence = None;
-                if let Some(provider) = &self.prior_experiment_evidence_provider {
-                    let precursor_compositions: Vec<_> = accepted
-                        .reaction
-                        .reactants()
-                        .iter()
-                        .map(|s| s.composition.clone())
-                        .collect();
-                    match provider.prior_experiments(
-                        composition,
-                        template.route_family,
-                        &precursor_compositions,
-                    ) {
-                        Ok(Some(evidence)) => {
-                            // Always disclosed, same "a clean/unanimous
-                            // result is exactly the case most likely to
-                            // be misread as endorsement if left silent"
-                            // reasoning as the literature-evidence
-                            // warning above.
-                            let tally = evidence.outcome_tally();
-                            let tally_prose = tally
-                                .iter()
-                                .map(|(outcome, count)| format!("{count} {outcome:?}"))
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            provider_warnings.push(PlanningWarning {
-                                message: format!(
-                                    "{} prior experiment record(s) for this exact route: {} \
-                                    -- reference-only; recorded conditions, grades and \
-                                    catalogs differ between records, so this is not a \
-                                    success rate, and none of it is applied to conditions \
-                                    or score",
-                                    evidence.records.len(),
-                                    tally_prose,
-                                ),
-                                severity: WarningSeverity::Info,
-                            });
-                            prior_experiment_evidence = Some(evidence);
-                        }
-                        Ok(None) => {}
-                        Err(err) => provider_warnings.push(PlanningWarning {
-                            message: format!(
-                                "prior experiment evidence provider failed for this \
-                                candidate, continuing without it: {err}"
-                            ),
-                            severity: WarningSeverity::Info,
-                        }),
-                    }
-                }
-
-                let mut plan_warnings = template.warnings;
-                plan_warnings.extend(assessment.warnings);
-                plan_warnings.extend(provider_warnings);
-
-                plans.push(SynthesisPlan {
-                    plan_id: derive_plan_id(
-                        &accepted.precursors,
-                        &accepted.reaction,
-                        template.route_family,
-                    ),
-                    route_family: template.route_family,
-                    precursors: precursors.clone(),
-                    balanced_reaction: Some(accepted.reaction.clone()),
-                    steps: template.steps,
-                    score: assessment.score,
-                    confidence: assessment.confidence,
-                    applicability: assessment.applicability,
-                    evidence,
-                    warnings: plan_warnings,
-                    assumptions: assessment.assumptions,
-                    unresolved: assessment.unresolved,
-                    manual_review_required: assessment.manual_review_required,
-                    literature_evidence,
-                    prior_experiment_evidence,
-                });
+            let context = PrecursorSetContext {
+                target,
+                applicability: &applicability,
+                accepted,
+                precursors: &precursors,
+                reaction_energy: reaction_energy_cache.as_ref(),
+                competing_phases: competing_phases_cache.as_ref(),
+                precedents: precedents_cache.as_ref(),
+            };
+            for template in applicable_route_family_templates(composition, accepted) {
+                plans.push(self.build_plan(&context, template));
             }
         }
 
@@ -704,6 +377,97 @@ impl Planner {
             provenance,
             max_plans: self.config.search_budget.max_plans_returned,
         })
+    }
+
+    /// One route-family template applied to one accepted precursor set.
+    fn build_plan(
+        &self,
+        context: &PrecursorSetContext<'_>,
+        mut template: ProcessTemplateResult,
+    ) -> SynthesisPlan {
+        let target = context.target;
+        let composition = &target.composition;
+        let accepted = context.accepted;
+        let mut evidence = std::mem::take(&mut template.evidence);
+        let mut provider_warnings = Vec::new();
+        let mut condition_conflicts = Vec::new();
+        let process_evidence_provider_consulted = self.process_evidence_provider.is_some();
+
+        if let (Some(cached_energy), Some(cached_phases)) =
+            (context.reaction_energy, context.competing_phases)
+        {
+            reaction_energy_evidence(cached_energy, &mut evidence, &mut provider_warnings);
+            competing_phase_evidence(
+                cached_phases,
+                &accepted.reaction,
+                &mut evidence,
+                &mut provider_warnings,
+            );
+        }
+
+        if let Some(cached_precedents) = context.precedents {
+            condition_conflicts = precedent_evidence(
+                cached_precedents,
+                &mut template.steps,
+                &mut evidence,
+                &mut provider_warnings,
+            );
+        }
+
+        let assessment = score_plan(
+            composition,
+            context.applicability,
+            Some(&accepted.reaction),
+            &template.steps,
+            &evidence,
+            process_evidence_provider_consulted,
+            &condition_conflicts,
+            template.route_family,
+            &self.config.ranking_weights,
+        );
+
+        // Both looked up only after `score_plan` has returned: neither is
+        // ever a scoring input.
+        let literature_evidence = literature_route_evidence(
+            self.literature_evidence_provider.as_deref(),
+            composition,
+            template.route_family,
+            &accepted.reaction,
+            &mut provider_warnings,
+        );
+        let prior_experiment_evidence = prior_experiment_route_evidence(
+            self.prior_experiment_evidence_provider.as_deref(),
+            composition,
+            template.route_family,
+            &accepted.reaction,
+            &mut provider_warnings,
+        );
+
+        let mut plan_warnings = template.warnings;
+        plan_warnings.extend(assessment.warnings);
+        plan_warnings.extend(provider_warnings);
+
+        SynthesisPlan {
+            plan_id: derive_plan_id(
+                &accepted.precursors,
+                &accepted.reaction,
+                template.route_family,
+            ),
+            route_family: template.route_family,
+            precursors: context.precursors.to_vec(),
+            balanced_reaction: Some(accepted.reaction.clone()),
+            steps: template.steps,
+            score: assessment.score,
+            confidence: assessment.confidence,
+            applicability: assessment.applicability,
+            evidence,
+            warnings: plan_warnings,
+            assumptions: assessment.assumptions,
+            unresolved: assessment.unresolved,
+            manual_review_required: assessment.manual_review_required,
+            literature_evidence,
+            prior_experiment_evidence,
+        }
     }
 
     fn provenance(&self, execution_timestamp: &str) -> PlanningProvenance {
@@ -722,6 +486,18 @@ impl Planner {
             enabled_features: enabled_features(),
         }
     }
+}
+
+/// What every route-family plan for one accepted precursor set shares,
+/// including provider answers already fetched once for that set.
+struct PrecursorSetContext<'a> {
+    target: &'a TargetSpecification,
+    applicability: &'a ApplicabilityAssessment,
+    accepted: &'a AcceptedPrecursorSet,
+    precursors: &'a [PrecursorSelection],
+    reaction_energy: Option<&'a std::result::Result<Option<ReactionEnergy>, ProviderError>>,
+    competing_phases: Option<&'a std::result::Result<Vec<CompetingPhase>, ProviderError>>,
+    precedents: Option<&'a std::result::Result<Vec<ProcessPrecedent>, ProviderError>>,
 }
 
 /// Inputs to the final, non-provider-dependent report assembly phase.
