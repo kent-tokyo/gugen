@@ -7,29 +7,15 @@
 //! `Planner::plan` error, since only `PrecursorCatalog` failures propagate
 //! (AGENTS.md §21.5, `src/planner.rs`'s own doc comment).
 
+mod common;
+use common::{candidate, composition, element};
+
 use gugen::{
-    BalancedReaction, Composition, Element, EvidenceKind, EvidenceStrength,
-    InMemoryPrecursorCatalog, Planner, PlanningConfig, PlanningConstraints, PrecursorCandidate,
-    PrecursorId, PrecursorSelection, ProcessEvidenceProvider, ProcessPrecedent, ProviderError,
-    ReactionEnergy, RouteFamily, RouteSuitabilityProvider, TargetSpecification,
-    ThermodynamicConditions, ThermodynamicProvider,
+    BalancedReaction, Composition, EvidenceKind, EvidenceStrength, InMemoryPrecursorCatalog,
+    Planner, PlanningConfig, PlanningConstraints, PrecursorSelection, ProcessEvidenceProvider,
+    ProcessPrecedent, ProviderError, ReactionEnergy, RouteFamily, RouteSuitabilityProvider,
+    TargetSpecification, ThermodynamicConditions, ThermodynamicProvider,
 };
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
-
-fn candidate(id: &str, pairs: &[(&str, f64)]) -> PrecursorCandidate {
-    PrecursorCandidate {
-        id: PrecursorId(id.to_string()),
-        composition: composition(pairs),
-        availability: None,
-    }
-}
 
 /// BaCO3 + TiO2 and BaO + TiO2 are both valid BaTiO3 routes, giving every
 /// test in this file at least two accepted candidates in one report --

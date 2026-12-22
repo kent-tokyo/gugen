@@ -15,9 +15,12 @@
 //! exactly what "recovered" and "budget-exhausted" mean, not a slice of
 //! real data.
 
+mod common;
+use common::{candidate, composition};
+
 use gugen::{
-    AcceptedPrecursorSet, Composition, Element, PlanningConstraints, PrecursorCandidate,
-    PrecursorId, RejectionCode, SearchBudget, search_precursor_sets,
+    AcceptedPrecursorSet, PlanningConstraints, PrecursorCandidate, RejectionCode, SearchBudget,
+    search_precursor_sets,
 };
 
 /// Phase 28 gate criterion #3 (baseline immutability): the committed
@@ -44,22 +47,6 @@ fn committed_v0_6_0_baseline_matches_the_pinned_result() {
     // file), never a silent overwrite of this one.
     assert_eq!(baseline["recall"], 0.425661);
     assert_eq!(baseline["exhaustion_rate"], 0.990708);
-}
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
-
-fn candidate(id: &str, pairs: &[(&str, f64)]) -> PrecursorCandidate {
-    PrecursorCandidate {
-        id: PrecursorId(id.to_string()),
-        composition: composition(pairs),
-        availability: None,
-    }
 }
 
 /// The exact "was this known route recovered" comparison

@@ -6,9 +6,11 @@
 //!
 //! Throwaway diagnostic, not part of any locked methodology.
 
+mod common;
+use common::try_composition;
+
 use gugen::{
-    Composition, Element, PlanningConstraints, PrecursorCandidate, PrecursorId, SearchBudget,
-    search_precursor_sets,
+    PlanningConstraints, PrecursorCandidate, PrecursorId, SearchBudget, search_precursor_sets,
 };
 use std::collections::BTreeMap;
 
@@ -29,14 +31,6 @@ struct CatalogRow {
 #[derive(serde::Deserialize)]
 struct FrozenCatalog {
     rows: Vec<CatalogRow>,
-}
-
-fn try_composition(elements: &BTreeMap<String, f64>) -> Option<Composition> {
-    let pairs: Option<Vec<(Element, f64)>> = elements
-        .iter()
-        .map(|(sym, amt)| Element::new(sym).ok().map(|e| (e, *amt)))
-        .collect();
-    Composition::new(pairs?).ok()
 }
 
 fn main() {

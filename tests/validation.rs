@@ -37,27 +37,14 @@
 //! left standing on a count correction alone. Full record:
 //! `tasks/todo.md`'s Phase 14 section.
 
+mod common;
+use common::{candidate, composition};
+
 use gugen::{
-    Composition, Element, InMemoryPrecursorCatalog, Planner, PlanningConfig, PlanningConstraints,
-    PrecursorCandidate, PrecursorId, TargetSpecification,
+    Composition, InMemoryPrecursorCatalog, Planner, PlanningConfig, PlanningConstraints,
+    PrecursorCandidate, TargetSpecification,
 };
 use std::collections::BTreeSet;
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
-
-fn candidate(id: &str, pairs: &[(&str, f64)]) -> PrecursorCandidate {
-    PrecursorCandidate {
-        id: PrecursorId(id.to_string()),
-        composition: composition(pairs),
-        availability: None,
-    }
-}
 
 /// One curated, cited validation case. `literature_precursor_ids` is the
 /// exact route the citation reports; `catalog` is the full set of

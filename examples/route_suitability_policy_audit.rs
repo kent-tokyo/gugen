@@ -55,6 +55,9 @@
 //! output for this real holdout record) is verified by a dedicated test
 //! in `tests/route_suitability.rs`, not recomputed in this report.
 
+mod common;
+use common::try_composition;
+
 use gugen::{
     Composition, Element, EvidenceScope, EvidenceStrength, InMemoryRouteSuitabilityProvider,
     RouteFamily, RouteRecommendation, RouteSuitabilityAssessment, RouteSuitabilityProvider,
@@ -88,14 +91,6 @@ fn load_corpus() -> Vec<CorpusRow> {
             )
         })
         .collect()
-}
-
-fn try_composition(elements: &BTreeMap<String, f64>) -> Option<Composition> {
-    let pairs: Option<Vec<(Element, f64)>> = elements
-        .iter()
-        .map(|(sym, amt)| Element::new(sym).ok().map(|e| (e, *amt)))
-        .collect();
-    Composition::new(pairs?).ok()
 }
 
 fn element(symbol: &str) -> Element {

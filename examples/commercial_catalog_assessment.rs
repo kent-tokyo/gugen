@@ -5,22 +5,17 @@
 //! cargo run --example commercial_catalog_assessment --features commercial_catalog
 //! ```
 
+mod common;
+use common::composition;
+
 use gugen::{
     CommercialCatalogLoadMode, CommercialPlanningConfig, CommercialPlanningRequest,
-    CommercialPrecursorCatalog, Composition, Element, InMemoryPrecursorCatalog, Planner,
-    PlanningConfig, PlanningConstraints, PrecursorCandidate, PrecursorId, TargetSpecification,
+    CommercialPrecursorCatalog, InMemoryPrecursorCatalog, Planner, PlanningConfig,
+    PlanningConstraints, PrecursorCandidate, PrecursorId, TargetSpecification,
     assess_commercial_precursors,
 };
 
 const SAMPLE_CSV: &str = include_str!("../tests/fixtures/commercial_catalog_sample.csv");
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
 
 fn main() {
     // Stage 1: chemical planning, entirely unaware commercial data exists.

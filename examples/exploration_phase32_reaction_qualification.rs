@@ -27,6 +27,9 @@
 //! Run: `cargo run --release --example exploration_phase32_reaction_qualification --features serde`
 //! (after `python3 benchmarks/build_phase32_qualification_input.py`).
 
+mod common;
+use common::try_composition;
+
 use gugen::{BalancedReaction, Composition, Element, balance};
 use std::collections::BTreeMap;
 
@@ -100,14 +103,6 @@ fn render_equation(
         side(reaction.reactants()),
         side(reaction.products())
     )
-}
-
-fn try_composition(elements: &BTreeMap<String, f64>) -> Option<Composition> {
-    let pairs: Option<Vec<(Element, f64)>> = elements
-        .iter()
-        .map(|(sym, amt)| Element::new(sym).ok().map(|e| (e, *amt)))
-        .collect();
-    Composition::new(pairs?).ok()
 }
 
 fn byproduct_composition(name: &str) -> Composition {

@@ -9,23 +9,17 @@
 //! cargo run --example execution_record_demo --features serde
 //! ```
 
+mod common;
+use common::composition;
+
 use gugen::{
-    ActualPrecursorAmount, ActualProcessStep, ActualStepDetail, Composition, Deviation,
-    DeviationCategory, EXECUTION_RECORD_SCHEMA_VERSION, Element, ExecutionCharacterization,
-    ExecutionProvenance, ExecutionRecordLoadMode, InMemoryExecutionRecordProvider,
-    InMemoryPrecursorCatalog, PlanIdentity, Planner, PlanningConfig, PlanningConstraints,
-    PrecursorCandidate, PrecursorId, SynthesisExecutionRecord, SynthesisOutcome,
-    TargetSpecification, parse_execution_records,
+    ActualPrecursorAmount, ActualProcessStep, ActualStepDetail, Deviation, DeviationCategory,
+    EXECUTION_RECORD_SCHEMA_VERSION, ExecutionCharacterization, ExecutionProvenance,
+    ExecutionRecordLoadMode, InMemoryExecutionRecordProvider, InMemoryPrecursorCatalog,
+    PlanIdentity, Planner, PlanningConfig, PlanningConstraints, PrecursorCandidate, PrecursorId,
+    SynthesisExecutionRecord, SynthesisOutcome, TargetSpecification, parse_execution_records,
 };
 use std::io::Write;
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
 
 fn main() {
     // Stage 1: chemical planning, entirely unaware execution records exist.

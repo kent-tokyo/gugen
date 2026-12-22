@@ -15,38 +15,15 @@
 //! suite to plan successfully) plus synthetic findings isolates the
 //! filtering behavior itself from curated-data availability.
 
+mod common;
+use common::{candidate, composition, target};
+
 use gugen::{
-    Composition, Element, EvidenceScope, EvidenceStrength, InMemoryPrecursorCatalog,
-    InMemoryRouteSuitabilityProvider, Planner, PlanningConfig, PlanningConstraints,
-    PrecursorCandidate, PrecursorId, ProviderError, RouteFamily, RouteRecommendation,
-    RouteSuitabilityAssessment, RouteSuitabilityProvider, SuitabilityFinding, SuitabilityVerdict,
-    TargetSpecification, derive_recommendation,
+    Composition, EvidenceScope, EvidenceStrength, InMemoryPrecursorCatalog,
+    InMemoryRouteSuitabilityProvider, Planner, PlanningConfig, PrecursorCandidate, ProviderError,
+    RouteFamily, RouteRecommendation, RouteSuitabilityAssessment, RouteSuitabilityProvider,
+    SuitabilityFinding, SuitabilityVerdict, TargetSpecification, derive_recommendation,
 };
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
-
-fn candidate(id: &str, pairs: &[(&str, f64)]) -> PrecursorCandidate {
-    PrecursorCandidate {
-        id: PrecursorId(id.to_string()),
-        composition: composition(pairs),
-        availability: None,
-    }
-}
-
-fn target(composition: Composition) -> TargetSpecification {
-    TargetSpecification {
-        composition,
-        structure: None,
-        desired_phase: None,
-        constraints: PlanningConstraints::default(),
-    }
-}
 
 fn plan_with_route_suitability(
     target_spec: &TargetSpecification,

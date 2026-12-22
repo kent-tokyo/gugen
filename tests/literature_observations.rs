@@ -6,20 +6,15 @@
 //! 0, operation_index 0, appended twice) to exercise dedup against a real
 //! artifact class, not just a synthetic one.
 
+mod common;
+use common::composition;
+
 use gugen::{
-    Atmosphere, Composition, CorpusHeatingObservation, Element, InertGas,
-    LiteratureObservationCorpus, LoadMode, RouteFamily,
+    Atmosphere, CorpusHeatingObservation, InertGas, LiteratureObservationCorpus, LoadMode,
+    RouteFamily,
 };
 
 const FIXTURE: &str = include_str!("fixtures/literature_observation_snapshot_sample.json");
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
 
 #[test]
 fn small_fixture_loads_and_collapses_its_one_deliberate_duplicate() {
