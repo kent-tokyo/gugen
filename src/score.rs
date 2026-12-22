@@ -391,6 +391,70 @@ fn sanitize_weight(weight: f64) -> f64 {
     }
 }
 
+/// 1 if the reaction's reactants cover every target element, else 0.
+fn precursor_coverage(
+    target: &Composition,
+    balanced_reaction: Option<&BalancedReaction>,
+) -> Score01 {
+    match balanced_reaction {
+        Some(reaction) => {
+            let target_elements: BTreeSet<Element> = target.elements().collect();
+            let covered: BTreeSet<Element> = reaction
+                .reactants()
+                .iter()
+                .flat_map(|s| s.composition.elements())
+                .collect();
+            if target_elements.is_subset(&covered) {
+                Score01::ONE
+            } else {
+                Score01::ZERO
+            }
+        }
+        None => Score01::ZERO,
+    }
+}
+
+/// Weighted mean of `(weight, value)` pairs; 0 when every weight is 0.
+fn weighted_average(components: &[(f64, f64)]) -> f64 {
+    let weight_sum: f64 = components.iter().map(|(w, _)| w).sum();
+    if weight_sum > 0.0 {
+        components.iter().map(|(w, v)| w * v).sum::<f64>() / weight_sum
+    } else {
+        0.0
+    }
+}
+
+fn confidence_assessment(
+    stoichiometry: Score01,
+    precursor_selection: Score01,
+    uncertainty_penalty: Score01,
+    evidence: &[PlanningEvidence],
+) -> ConfidenceAssessment {
+    let process_conditions =
+        Score01::new(1.0 - uncertainty_penalty.value()).expect("clamped to [0, 1]");
+    let evidence_coverage = if evidence.is_empty() {
+        Score01::ZERO
+    } else {
+        Score01::ONE
+    };
+    let overall = Score01::new(
+        (stoichiometry.value()
+            + precursor_selection.value()
+            + process_conditions.value()
+            + evidence_coverage.value())
+            / 4.0,
+    )
+    .expect("average of four Score01 values is within [0, 1]");
+
+    ConfidenceAssessment {
+        overall,
+        stoichiometry,
+        precursor_selection,
+        process_conditions,
+        evidence_coverage,
+    }
+}
+
 /// Scores one plan's ingredients (AGENTS.md §13/§16). `route_family`
 /// (Phase 12) only affects `process_simplicity`, via `step_bounds` --
 /// every other dimension is computed the same way regardless of route
@@ -442,22 +506,7 @@ pub fn score_plan(
         Score01::ZERO
     };
 
-    let precursor_coverage = match balanced_reaction {
-        Some(reaction) => {
-            let target_elements: BTreeSet<Element> = target.elements().collect();
-            let covered: BTreeSet<Element> = reaction
-                .reactants()
-                .iter()
-                .flat_map(|s| s.composition.elements())
-                .collect();
-            if target_elements.is_subset(&covered) {
-                Score01::ONE
-            } else {
-                Score01::ZERO
-            }
-        }
-        None => Score01::ZERO,
-    };
+    let precursor_coverage = precursor_coverage(target, balanced_reaction);
 
     let (min_template_steps, max_template_steps) = step_bounds(route_family);
     let step_count = steps.len().clamp(min_template_steps, max_template_steps);
@@ -481,7 +530,7 @@ pub fn score_plan(
     let uncertainty_penalty = Score01::new(1.0 - resolved_condition_fraction(steps).value())
         .expect("1.0 minus a Score01 in [0, 1] is within [0, 1]");
 
-    let positive_components: Vec<(f64, f64)> = vec![
+    let positive_components = [
         (
             sanitize_weight(weights.stoichiometric_validity),
             stoichiometric_validity.value(),
@@ -499,12 +548,7 @@ pub fn score_plan(
             evidence_strength.value(),
         ),
     ];
-    let weight_sum: f64 = positive_components.iter().map(|(w, _)| w).sum();
-    let positive_average = if weight_sum > 0.0 {
-        positive_components.iter().map(|(w, v)| w * v).sum::<f64>() / weight_sum
-    } else {
-        0.0
-    };
+    let positive_average = weighted_average(&positive_components);
     // `positive_average` is already a weighted *average* (divided by its
     // weight_sum), so it's in [0, 1] regardless of weight magnitude. The
     // penalty side must be normalized the same way before subtracting --
@@ -512,7 +556,7 @@ pub fn score_plan(
     // structurally true for every v0.1 plan with no thermodynamic provider)
     // can swamp a legitimately strong positive_average just because it
     // wasn't divided by anything.
-    let penalty_components: Vec<(f64, f64)> = vec![
+    let penalty_components = [
         (
             sanitize_weight(weights.safety_penalty),
             safety_penalty.value(),
@@ -522,12 +566,7 @@ pub fn score_plan(
             uncertainty_penalty.value(),
         ),
     ];
-    let penalty_weight_sum: f64 = penalty_components.iter().map(|(w, _)| w).sum();
-    let penalty_average = if penalty_weight_sum > 0.0 {
-        penalty_components.iter().map(|(w, v)| w * v).sum::<f64>() / penalty_weight_sum
-    } else {
-        0.0
-    };
+    let penalty_average = weighted_average(&penalty_components);
     let total_ranking_score = Score01::new((positive_average - penalty_average).clamp(0.0, 1.0))
         .expect("clamped to [0, 1]");
 
@@ -542,29 +581,12 @@ pub fn score_plan(
         total_ranking_score,
     };
 
-    let process_conditions =
-        Score01::new(1.0 - uncertainty_penalty.value()).expect("clamped to [0, 1]");
-    let evidence_coverage = if evidence.is_empty() {
-        Score01::ZERO
-    } else {
-        Score01::ONE
-    };
-    let overall = Score01::new(
-        (stoichiometric_validity.value()
-            + precursor_coverage.value()
-            + process_conditions.value()
-            + evidence_coverage.value())
-            / 4.0,
-    )
-    .expect("average of four Score01 values is within [0, 1]");
-
-    let confidence = ConfidenceAssessment {
-        overall,
-        stoichiometry: stoichiometric_validity,
-        precursor_selection: precursor_coverage,
-        process_conditions,
-        evidence_coverage,
-    };
+    let confidence = confidence_assessment(
+        stoichiometric_validity,
+        precursor_coverage,
+        uncertainty_penalty,
+        evidence,
+    );
 
     let warnings = vec![PlanningWarning {
         message: "no hazard or safety data source is wired in yet: safety_penalty \

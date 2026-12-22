@@ -4,38 +4,15 @@
 //! sets for -- these tests check that the *conditions* on those same
 //! routes now actually resolve, not just the precursor set.
 
+mod common;
+use common::{candidate, composition, target};
+
 use gugen::{
-    Composition, ConditionPrecedent, DurationRange, Element, EvidenceKind, EvidenceScope,
-    EvidenceStrength, HeatingPurpose, InMemoryLiteratureConditionProvider,
-    InMemoryPrecursorCatalog, Planner, PlanningConfig, PlanningConstraints, PrecursorCandidate,
-    PrecursorId, PrecursorSelection, ProcessEvidenceProvider, ProcessPrecedent, ProcessStep,
-    ProviderError, TargetSpecification, TemperatureRange,
+    ConditionPrecedent, DurationRange, EvidenceKind, EvidenceScope, EvidenceStrength,
+    HeatingPurpose, InMemoryLiteratureConditionProvider, InMemoryPrecursorCatalog, Planner,
+    PlanningConfig, PrecursorCandidate, PrecursorSelection, ProcessEvidenceProvider,
+    ProcessPrecedent, ProcessStep, ProviderError, TargetSpecification, TemperatureRange,
 };
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
-
-fn candidate(id: &str, pairs: &[(&str, f64)]) -> PrecursorCandidate {
-    PrecursorCandidate {
-        id: PrecursorId(id.to_string()),
-        composition: composition(pairs),
-        availability: None,
-    }
-}
-
-fn target(composition: Composition) -> TargetSpecification {
-    TargetSpecification {
-        composition,
-        structure: None,
-        desired_phase: None,
-        constraints: PlanningConstraints::default(),
-    }
-}
 
 fn plan_with_literature_conditions(
     target_spec: &TargetSpecification,

@@ -10,44 +10,14 @@
 //! owner drew (`thermodynamic_support` stays `None` until an independent-
 //! label-calibrated phase unlocks it) was just crossed.
 
+mod common;
+use common::{barium_titanate_catalog, composition, target};
+
 use gugen::{
-    Composition, Element, InMemoryPrecursorCatalog, Kelvin, Planner, PlanningConfig,
-    PlanningConstraints, PrecursorCandidate, PrecursorId, SolidThermodynamicEntry,
-    TargetSpecification, ThermodynamicDatasetIdentity, balanced_reaction_delta_ev_per_atom,
+    InMemoryPrecursorCatalog, Kelvin, Planner, PlanningConfig, SolidThermodynamicEntry,
+    ThermodynamicDatasetIdentity, balanced_reaction_delta_ev_per_atom,
     decomposition_margin_ev_per_atom, relative_solid_gibbs_ev_per_atom,
 };
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
-
-fn candidate(id: &str, pairs: &[(&str, f64)]) -> PrecursorCandidate {
-    PrecursorCandidate {
-        id: PrecursorId(id.to_string()),
-        composition: composition(pairs),
-        availability: None,
-    }
-}
-
-fn barium_titanate_catalog() -> Vec<PrecursorCandidate> {
-    vec![
-        candidate("BaCO3", &[("Ba", 1.0), ("C", 1.0), ("O", 3.0)]),
-        candidate("TiO2", &[("Ti", 1.0), ("O", 2.0)]),
-    ]
-}
-
-fn target(composition: Composition) -> TargetSpecification {
-    TargetSpecification {
-        composition,
-        structure: None,
-        desired_phase: None,
-        constraints: PlanningConstraints::default(),
-    }
-}
 
 fn dataset() -> ThermodynamicDatasetIdentity {
     ThermodynamicDatasetIdentity {

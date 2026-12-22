@@ -2,6 +2,7 @@ use crate::composition::Composition;
 use crate::error::{GugenError, Result, require_finite};
 use crate::evidence::{EvidenceKind, EvidenceScope, EvidenceStrength, PlanningEvidence};
 use crate::precursor::{AcceptedPrecursorSet, PrecursorId};
+use crate::reaction::BalancedReaction;
 use crate::report::{PlanningWarning, WarningSeverity};
 
 /// Validated min/max condition ranges (AGENTS.md §6 "Conditions"): finite,
@@ -276,23 +277,15 @@ pub struct ProcessTemplateResult {
     pub warnings: Vec<PlanningWarning>,
 }
 
-/// AGENTS.md §11's conventional solid-state route: weigh, mix, grind,
-/// optionally form, calcine (only if the balanced reaction shows a
-/// byproduct that needs decomposing off), sinter, cool, and characterize.
-///
-/// This does not apply the same template to every material (§11): whether
-/// the calcination step appears depends on whether `accepted.reaction`
-/// actually releases a byproduct beyond `target`, not on the target alone.
-/// Every condition this crate has no evidence for yet -- temperature,
-/// duration, ramp rate, atmosphere -- is left `None` rather than guessed
-/// (§4.1); the returned warnings say so explicitly.
-pub fn conventional_solid_state_template(
-    target: &Composition,
-    accepted: &AcceptedPrecursorSet,
-) -> ProcessTemplateResult {
-    let reaction = &accepted.reaction;
-    let releases_byproduct = reaction.products().iter().any(|p| &p.composition != target);
+/// Whether the balanced reaction produces anything besides `target`.
+fn releases_byproduct(target: &Composition, reaction: &BalancedReaction) -> bool {
+    reaction.products().iter().any(|p| &p.composition != target)
+}
 
+/// The `Weigh` step opening every route template, plus a warning when the
+/// material list can't be determined.
+fn weigh_step(accepted: &AcceptedPrecursorSet) -> (PlannedStep, Option<PlanningWarning>) {
+    let reaction = &accepted.reaction;
     // `zip` silently truncates to the shorter side. `search_precursor_sets`
     // now guarantees equal lengths, but this is a public function taking a
     // public struct with public fields -- a hand-built `AcceptedPrecursorSet`
@@ -314,29 +307,49 @@ pub fn conventional_solid_state_template(
         Vec::new()
     };
 
-    let mut warnings = Vec::new();
-    if !materials_resolved {
-        warnings.push(PlanningWarning {
-            message: format!(
-                "AcceptedPrecursorSet.precursors ({} entries) and \
+    let warning = (!materials_resolved).then(|| PlanningWarning {
+        message: format!(
+            "AcceptedPrecursorSet.precursors ({} entries) and \
                 reaction.reactants ({} entries) have different lengths; \
                 the Weigh step's material list could not be determined",
-                accepted.precursors.len(),
-                reaction.reactants().len(),
-            ),
-            severity: WarningSeverity::Severe,
-        });
-    }
+            accepted.precursors.len(),
+            reaction.reactants().len(),
+        ),
+        severity: WarningSeverity::Severe,
+    });
+
+    let step = PlannedStep {
+        requirement: if materials_resolved {
+            StepRequirement::Required
+        } else {
+            StepRequirement::Unresolved
+        },
+        step: ProcessStep::Weigh { materials },
+    };
+    (step, warning)
+}
+
+/// AGENTS.md §11's conventional solid-state route: weigh, mix, grind,
+/// optionally form, calcine (only if the balanced reaction shows a
+/// byproduct that needs decomposing off), sinter, cool, and characterize.
+///
+/// This does not apply the same template to every material (§11): whether
+/// the calcination step appears depends on whether `accepted.reaction`
+/// actually releases a byproduct beyond `target`, not on the target alone.
+/// Every condition this crate has no evidence for yet -- temperature,
+/// duration, ramp rate, atmosphere -- is left `None` rather than guessed
+/// (§4.1); the returned warnings say so explicitly.
+pub fn conventional_solid_state_template(
+    target: &Composition,
+    accepted: &AcceptedPrecursorSet,
+) -> ProcessTemplateResult {
+    let releases_byproduct = releases_byproduct(target, &accepted.reaction);
+
+    let (weigh, weigh_warning) = weigh_step(accepted);
+    let mut warnings: Vec<PlanningWarning> = weigh_warning.into_iter().collect();
 
     let mut steps = vec![
-        PlannedStep {
-            requirement: if materials_resolved {
-                StepRequirement::Required
-            } else {
-                StepRequirement::Unresolved
-            },
-            step: ProcessStep::Weigh { materials },
-        },
+        weigh,
         PlannedStep {
             requirement: StepRequirement::Required,
             step: ProcessStep::Mix {
@@ -510,48 +523,13 @@ pub fn mechanochemical_template(
 ) -> ProcessTemplateResult {
     const SURYANARAYANA_2001: &str = "10.1016/S0079-6425(99)00010-9";
 
-    let reaction = &accepted.reaction;
-    let releases_byproduct = reaction.products().iter().any(|p| &p.composition != target);
+    let releases_byproduct = releases_byproduct(target, &accepted.reaction);
 
-    let materials_resolved = accepted.precursors.len() == reaction.reactants().len();
-    let materials: Vec<MaterialAmount> = if materials_resolved {
-        accepted
-            .precursors
-            .iter()
-            .zip(reaction.reactants())
-            .map(|(id, species)| MaterialAmount {
-                precursor: id.clone(),
-                formula_units: species.coefficient(),
-                mass_grams: None,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let mut warnings = Vec::new();
-    if !materials_resolved {
-        warnings.push(PlanningWarning {
-            message: format!(
-                "AcceptedPrecursorSet.precursors ({} entries) and \
-                reaction.reactants ({} entries) have different lengths; \
-                the Weigh step's material list could not be determined",
-                accepted.precursors.len(),
-                reaction.reactants().len(),
-            ),
-            severity: WarningSeverity::Severe,
-        });
-    }
+    let (weigh, weigh_warning) = weigh_step(accepted);
+    let mut warnings: Vec<PlanningWarning> = weigh_warning.into_iter().collect();
 
     let mut steps = vec![
-        PlannedStep {
-            requirement: if materials_resolved {
-                StepRequirement::Required
-            } else {
-                StepRequirement::Unresolved
-            },
-            step: ProcessStep::Weigh { materials },
-        },
+        weigh,
         PlannedStep {
             requirement: StepRequirement::Required,
             step: ProcessStep::Grind {

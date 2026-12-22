@@ -31,8 +31,11 @@
 //! Run: `cargo run --release --example exploration_grammar_audit --features serde`
 //! Writes `benchmarks/data/exploration_grammar_audit_result.json`.
 
+mod common;
+use common::try_composition;
+
 use gugen::{
-    CandidateGenerator, Composition, Element, FrequencyPriorGenerator, PlanningConstraints,
+    CandidateGenerator, Composition, FrequencyPriorGenerator, PlanningConstraints,
     PrecursorCandidate, PrecursorId, SearchBudget, TransformationGrammar, default_grammars,
     propose_all, search_two_step_routes,
 };
@@ -82,14 +85,6 @@ fn load_jsonl(raw: &str, source_hint: &str) -> Vec<CorpusRow> {
                 .unwrap_or_else(|e| panic!("{source_hint} must be valid JSONL: {e}"))
         })
         .collect()
-}
-
-fn try_composition(elements: &BTreeMap<String, f64>) -> Option<Composition> {
-    let pairs: Option<Vec<(Element, f64)>> = elements
-        .iter()
-        .map(|(sym, amt)| Element::new(sym).ok().map(|e| (e, *amt)))
-        .collect();
-    Composition::new(pairs?).ok()
 }
 
 struct ParsedRow {

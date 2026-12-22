@@ -4,36 +4,15 @@
 //! exercise the whole new subsystem, entirely disconnected from
 //! `planner`/`score_plan`, and prove it has no effect on planning output.
 
+mod common;
+use common::{barium_titanate_catalog, composition};
+
 use gugen::{
     AvailabilityStatus, CommercialOfferId, CommercialPlanningConfig, CommercialPlanningRequest,
-    CommercialPrecursorCatalog, CommercialPrecursorOffer, CommercialSourceType, Composition,
-    CurrencyCode, Element, InMemoryPrecursorCatalog, Money, OfferProvenance, PackageMass, Planner,
-    PlanningConfig, PlanningConstraints, PrecursorCandidate, PrecursorId, PurityFraction,
-    TargetSpecification, assess_commercial_precursors,
+    CommercialPrecursorCatalog, CommercialPrecursorOffer, CommercialSourceType, CurrencyCode,
+    InMemoryPrecursorCatalog, Money, OfferProvenance, PackageMass, Planner, PlanningConfig,
+    PlanningConstraints, PurityFraction, TargetSpecification, assess_commercial_precursors,
 };
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
-
-fn candidate(id: &str, pairs: &[(&str, f64)]) -> PrecursorCandidate {
-    PrecursorCandidate {
-        id: PrecursorId(id.to_string()),
-        composition: composition(pairs),
-        availability: None,
-    }
-}
-
-fn barium_titanate_catalog() -> Vec<PrecursorCandidate> {
-    vec![
-        candidate("BaCO3", &[("Ba", 1.0), ("C", 1.0), ("O", 3.0)]),
-        candidate("TiO2", &[("Ti", 1.0), ("O", 2.0)]),
-    ]
-}
 
 fn target() -> TargetSpecification {
     TargetSpecification {

@@ -28,28 +28,14 @@
 //! pass without first knowing *why* the output changed. A diff you can't
 //! explain is a regression, not a snapshot to accept.
 
+mod common;
+use common::{candidate, composition};
+
 use gugen::{
     CommercialCatalogLoadMode, CommercialPlanningConfig, CommercialPlanningRequest,
-    CommercialPrecursorCatalog, Composition, Element, InMemoryPrecursorCatalog, Planner,
-    PlanningConfig, PlanningConstraints, PrecursorCandidate, PrecursorId, TargetSpecification,
-    assess_commercial_precursors,
+    CommercialPrecursorCatalog, InMemoryPrecursorCatalog, Planner, PlanningConfig,
+    PlanningConstraints, TargetSpecification, assess_commercial_precursors,
 };
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
-
-fn candidate(id: &str, pairs: &[(&str, f64)]) -> PrecursorCandidate {
-    PrecursorCandidate {
-        id: PrecursorId(id.to_string()),
-        composition: composition(pairs),
-        availability: None,
-    }
-}
 
 fn barium_titanate_plan() -> gugen::SynthesisPlan {
     let planner = Planner::builder(

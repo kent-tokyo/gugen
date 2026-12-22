@@ -30,8 +30,11 @@
 //!
 //! Writes `benchmarks/data/exploration_two_step_arity_recall_result.json`.
 
+mod common;
+use common::try_composition;
+
 use gugen::{
-    CandidateGenerator, Composition, Element, FrequencyPriorGenerator, PlanningConstraints,
+    CandidateGenerator, Composition, FrequencyPriorGenerator, PlanningConstraints,
     PrecursorCandidate, PrecursorId, SearchBudget, search_two_step_routes,
 };
 use std::collections::BTreeMap;
@@ -77,18 +80,6 @@ fn load_jsonl(raw: &str, source_hint: &str) -> Vec<CorpusRow> {
                 .unwrap_or_else(|e| panic!("{source_hint} must be valid JSONL: {e}"))
         })
         .collect()
-}
-
-/// Defensively re-validated against gugen's own types, matching
-/// `examples/large_scale_benchmark.rs`'s identical precedent -- a large
-/// real external corpus can always contain an edge case neither side's
-/// filter anticipated.
-fn try_composition(elements: &BTreeMap<String, f64>) -> Option<Composition> {
-    let pairs: Option<Vec<(Element, f64)>> = elements
-        .iter()
-        .map(|(sym, amt)| Element::new(sym).ok().map(|e| (e, *amt)))
-        .collect();
-    Composition::new(pairs?).ok()
 }
 
 struct ParsedRow {

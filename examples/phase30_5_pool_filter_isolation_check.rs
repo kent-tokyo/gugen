@@ -26,6 +26,9 @@
 //! the full story; this file remains as the throwaway diagnostic that
 //! found it, not as part of the locked methodology.
 
+mod common;
+use common::try_composition;
+
 use gugen::{
     Composition, Element, PlanningConstraints, PrecursorCandidate, PrecursorId, SearchBudget,
     search_precursor_sets,
@@ -51,14 +54,6 @@ struct CatalogRow {
 #[derive(serde::Deserialize)]
 struct FrozenCatalog {
     rows: Vec<CatalogRow>,
-}
-
-fn try_composition(elements: &BTreeMap<String, f64>) -> Option<Composition> {
-    let pairs: Option<Vec<(Element, f64)>> = elements
-        .iter()
-        .map(|(sym, amt)| Element::new(sym).ok().map(|e| (e, *amt)))
-        .collect();
-    Composition::new(pairs?).ok()
 }
 
 fn fnv1a_hex(input: &str) -> u64 {

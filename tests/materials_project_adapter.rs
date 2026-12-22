@@ -3,28 +3,14 @@
 //! `tests/provider_failures.rs` exercises the trait through the full
 //! `Planner::plan` pipeline rather than only at the unit level (Phase 13).
 
+mod common;
+use common::{candidate, composition};
+
 use gugen::{
-    CompetingPhase, Composition, Element, EvidenceKind, InMemoryPrecursorCatalog,
-    MaterialsProjectSnapshotProvider, Planner, PlanningConfig, PlanningConstraints,
-    PrecursorCandidate, PrecursorId, PrecursorSelection, ProcessEvidenceProvider, ProcessPrecedent,
-    ProviderError, TargetSpecification,
+    CompetingPhase, EvidenceKind, InMemoryPrecursorCatalog, MaterialsProjectSnapshotProvider,
+    Planner, PlanningConfig, PlanningConstraints, PrecursorSelection, ProcessEvidenceProvider,
+    ProcessPrecedent, ProviderError, TargetSpecification,
 };
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
-
-fn candidate(id: &str, pairs: &[(&str, f64)]) -> PrecursorCandidate {
-    PrecursorCandidate {
-        id: PrecursorId(id.to_string()),
-        composition: composition(pairs),
-        availability: None,
-    }
-}
 
 struct NoPrecedents;
 impl ProcessEvidenceProvider for NoPrecedents {

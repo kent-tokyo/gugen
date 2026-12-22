@@ -24,8 +24,11 @@
 //! (after `python3 benchmarks/build_phase21b_calibration_input.py`).
 //! Writes `benchmarks/data/exploration_phase21b_calibration_result.json`.
 
+mod common;
+use common::try_composition;
+
 use gugen::{
-    Composition, Element, Kelvin, SolidThermodynamicEntry, ThermodynamicDatasetIdentity, balance,
+    Composition, Kelvin, SolidThermodynamicEntry, ThermodynamicDatasetIdentity, balance,
     balanced_reaction_delta_ev_per_atom,
 };
 use std::collections::BTreeMap;
@@ -59,14 +62,6 @@ struct InputFile {
     source_manifest_checksum: String,
     rows: Vec<InputRow>,
     thermodynamic_entries: BTreeMap<String, ThermoRaw>,
-}
-
-fn try_composition(elements: &BTreeMap<String, f64>) -> Option<Composition> {
-    let pairs: Option<Vec<(Element, f64)>> = elements
-        .iter()
-        .map(|(sym, amt)| Element::new(sym).ok().map(|e| (e, *amt)))
-        .collect();
-    Composition::new(pairs?).ok()
 }
 
 fn thermo_entry(

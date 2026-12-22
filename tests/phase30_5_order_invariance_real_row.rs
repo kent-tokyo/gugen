@@ -20,25 +20,10 @@
 //! 28, well under any `BUDGETS` entry used by the audit harness).
 #![cfg(feature = "serde")]
 
-use gugen::{
-    Composition, Element, PlanningConstraints, PrecursorCandidate, PrecursorId, SearchBudget,
-};
+mod common;
+use common::{candidate, composition};
 
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
-
-fn candidate(id: &str, pairs: &[(&str, f64)]) -> PrecursorCandidate {
-    PrecursorCandidate {
-        id: PrecursorId(id.to_string()),
-        composition: composition(pairs),
-        availability: None,
-    }
-}
+use gugen::{Composition, PlanningConstraints, PrecursorCandidate, SearchBudget};
 
 /// The real row's full 28-candidate pool, catalog-exact (on-disk JSON)
 /// order.

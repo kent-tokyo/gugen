@@ -15,6 +15,9 @@
 //! undefined, not zero. Both are tracked as open `tasks/todo.md` items,
 //! not silently skipped.
 
+mod common;
+use common::{composition, element};
+
 use gugen::{
     Composition, Element, GugenError, InMemoryPrecursorCatalog, Planner, PlanningConfig,
     PlanningConstraints, PrecursorCandidate, PrecursorId, ProcessStep, RejectionCode,
@@ -22,14 +25,6 @@ use gugen::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
 
 fn candidate(id: &str, pairs: &[(&str, f64)]) -> PrecursorCandidate {
     PrecursorCandidate {

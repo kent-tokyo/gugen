@@ -4,26 +4,13 @@
 //! typed `Err` or an explained empty/rejected result rather than silently
 //! doing the wrong thing.
 
+mod common;
+use common::{candidate, composition, element};
+
 use gugen::{
-    Composition, Element, GugenError, InMemoryPrecursorCatalog, Planner, PlanningConfig,
-    PlanningConstraints, PrecursorCandidate, PrecursorId, RejectionCode, TargetSpecification,
+    Composition, GugenError, InMemoryPrecursorCatalog, Planner, PlanningConfig,
+    PlanningConstraints, RejectionCode, TargetSpecification,
 };
-
-fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
-
-fn candidate(id: &str, pairs: &[(&str, f64)]) -> PrecursorCandidate {
-    PrecursorCandidate {
-        id: PrecursorId(id.to_string()),
-        composition: composition(pairs),
-        availability: None,
-    }
-}
 
 fn target(composition: Composition, constraints: PlanningConstraints) -> TargetSpecification {
     TargetSpecification {

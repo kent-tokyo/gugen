@@ -22,6 +22,9 @@
 //! criteria, rather than hand-editing numbers here -- same convention as
 //! `examples/benchmark_report.rs`.
 
+mod common;
+use common::try_composition;
+
 use gugen::{
     Composition, Element, InMemoryLiteratureConditionProvider, InMemoryPrecursorCatalog, Planner,
     PlanningConfig, PlanningConstraints, PrecursorCandidate, PrecursorId, ProcessStep,
@@ -74,20 +77,6 @@ fn load_corpus() -> Vec<CorpusRow> {
             )
         })
         .collect()
-}
-
-/// `None` for a row gugen's own types genuinely cannot represent (e.g. an
-/// element symbol outside gugen's periodic table, or a non-positive
-/// amount). Defensively re-checked here rather than trusting
-/// `benchmarks/fetch_kononova.py`'s own filtering blindly -- a large real
-/// external corpus can always contain an edge case neither side
-/// anticipated, and AGENTS.md §25 forbids panicking on ordinary input.
-fn try_composition(elements: &BTreeMap<String, f64>) -> Option<Composition> {
-    let pairs: Option<Vec<(Element, f64)>> = elements
-        .iter()
-        .map(|(sym, amt)| Element::new(sym).ok().map(|e| (e, *amt)))
-        .collect();
-    Composition::new(pairs?).ok()
 }
 
 struct ParsedRow {
