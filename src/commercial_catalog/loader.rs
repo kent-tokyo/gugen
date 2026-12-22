@@ -130,6 +130,72 @@ fn remap_headers(
     ))
 }
 
+/// Accepts or rejects parsed rows, shared by the CSV and JSON loaders.
+struct RowCollector {
+    mode: CommercialCatalogLoadMode,
+    accepted: Vec<CommercialPrecursorOffer>,
+    rejected: Vec<RejectedOffer>,
+    seen_ids: BTreeSet<String>,
+}
+
+impl RowCollector {
+    fn new(mode: CommercialCatalogLoadMode) -> Self {
+        Self {
+            mode,
+            accepted: Vec::new(),
+            rejected: Vec::new(),
+            seen_ids: BTreeSet::new(),
+        }
+    }
+
+    fn push(
+        &mut self,
+        row: usize,
+        parsed: Result<CommercialPrecursorOffer, RejectedOffer>,
+    ) -> std::result::Result<(), ProviderError> {
+        match parsed {
+            Ok(offer) => {
+                if !self.seen_ids.insert(offer.offer_id.0.clone()) {
+                    // Duplicate offer_id is always a soft rejection, even in
+                    // Strict mode: it's data noise in one row, not evidence
+                    // the whole file is corrupt.
+                    self.rejected.push(RejectedOffer {
+                        row,
+                        offer_id: offer.offer_id.0.clone(),
+                        field: "offer_id".to_string(),
+                        reason: "duplicate offer_id within this load".to_string(),
+                        original_value: offer.offer_id.0.clone(),
+                    });
+                } else {
+                    self.accepted.push(offer);
+                }
+            }
+            Err(rejection) => {
+                if self.mode == CommercialCatalogLoadMode::Strict {
+                    return Err(ProviderError::MalformedRecord(format!(
+                        "row {}: field '{}': {}",
+                        rejection.row, rejection.field, rejection.reason
+                    )));
+                }
+                self.rejected.push(rejection);
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> (CommercialPrecursorCatalog, CommercialCatalogLoadReport) {
+        let (catalog, from_offers_report) = CommercialPrecursorCatalog::from_offers(self.accepted);
+        (
+            catalog,
+            CommercialCatalogLoadReport {
+                accepted: from_offers_report.accepted,
+                duplicate_offer_ids_collapsed: from_offers_report.duplicate_offer_ids_collapsed,
+                rejected: self.rejected,
+            },
+        )
+    }
+}
+
 pub(crate) fn load_csv_impl(
     csv_text: &str,
     mode: CommercialCatalogLoadMode,
@@ -155,66 +221,25 @@ pub(crate) fn load_csv_impl(
         }
     }
 
-    let mut accepted = Vec::new();
-    let mut rejected = Vec::new();
-    let mut seen_ids: BTreeSet<String> = BTreeSet::new();
-
+    let mut rows = RowCollector::new(mode);
     for (row, result) in reader.records().enumerate() {
-        let record = match result {
-            Ok(r) => r,
+        match result {
+            Ok(record) => rows.push(row, parse_csv_offer_row(&record, &headers, row))?,
             Err(e) => {
                 if mode == CommercialCatalogLoadMode::Strict {
                     return Err(ProviderError::MalformedRecord(format!("row {row}: {e}")));
                 }
-                rejected.push(RejectedOffer {
+                rows.rejected.push(RejectedOffer {
                     row,
                     offer_id: String::new(),
                     field: "row".to_string(),
                     reason: e.to_string(),
                     original_value: String::new(),
                 });
-                continue;
-            }
-        };
-
-        match parse_csv_offer_row(&record, &headers, row) {
-            Ok(offer) => {
-                if !seen_ids.insert(offer.offer_id.0.clone()) {
-                    // Duplicate offer_id is always a soft rejection, even in
-                    // Strict mode: it's data noise in one row, not evidence
-                    // the whole file is corrupt.
-                    rejected.push(RejectedOffer {
-                        row,
-                        offer_id: offer.offer_id.0.clone(),
-                        field: "offer_id".to_string(),
-                        reason: "duplicate offer_id within this load".to_string(),
-                        original_value: offer.offer_id.0.clone(),
-                    });
-                    continue;
-                }
-                accepted.push(offer);
-            }
-            Err(rejection) => {
-                if mode == CommercialCatalogLoadMode::Strict {
-                    return Err(ProviderError::MalformedRecord(format!(
-                        "row {}: field '{}': {}",
-                        rejection.row, rejection.field, rejection.reason
-                    )));
-                }
-                rejected.push(rejection);
             }
         }
     }
-
-    let (catalog, from_offers_report) = CommercialPrecursorCatalog::from_offers(accepted);
-    Ok((
-        catalog,
-        CommercialCatalogLoadReport {
-            accepted: from_offers_report.accepted,
-            duplicate_offer_ids_collapsed: from_offers_report.duplicate_offer_ids_collapsed,
-            rejected,
-        },
-    ))
+    Ok(rows.finish())
 }
 
 fn parse_csv_offer_row(
@@ -366,179 +391,147 @@ fn parse_csv_offer_row(
 }
 
 #[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct CatalogFile {
+    offers: Vec<serde_json::Value>,
+}
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct RawOffer {
+    offer_id: String,
+    manufacturer: String,
+    product_name: String,
+    formula: String,
+    source_type: String,
+    source_identifier: Option<String>,
+    catalog_number: Option<String>,
+    cas_number: Option<String>,
+    grade: Option<String>,
+    purity: Option<PurityFraction>,
+    package_mass_g: Option<f64>,
+    price_minor_units: Option<u64>,
+    currency: Option<String>,
+    availability: Option<String>,
+    lead_time_days: Option<u32>,
+    physical_form: Option<String>,
+    particle_size_min_um: Option<f64>,
+    particle_size_max_um: Option<f64>,
+    country_region: Option<String>,
+    product_url: Option<String>,
+    retrieved_at: Option<String>,
+    tags: Option<Vec<String>>,
+    notes: Option<String>,
+}
+
+#[cfg(feature = "serde")]
+fn parse_json_offer(
+    value: &serde_json::Value,
+    row: usize,
+) -> Result<CommercialPrecursorOffer, RejectedOffer> {
+    let raw: RawOffer = serde_json::from_value(value.clone()).map_err(|e| RejectedOffer {
+        row,
+        offer_id: value
+            .get("offer_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        field: "row".to_string(),
+        reason: e.to_string(),
+        original_value: value.to_string(),
+    })?;
+    let reject = |field_name: &str, reason: String, original_value: &str| RejectedOffer {
+        row,
+        offer_id: raw.offer_id.clone(),
+        field: field_name.to_string(),
+        reason,
+        original_value: original_value.to_string(),
+    };
+
+    let composition =
+        parse_formula(&raw.formula).map_err(|e| reject("formula", e.to_string(), &raw.formula))?;
+    let source_type = parse_source_type(&raw.source_type).ok_or_else(|| {
+        reject(
+            "source_type",
+            format!("'{}' is not a recognized source type", raw.source_type),
+            &raw.source_type,
+        )
+    })?;
+    let currency = match &raw.currency {
+        None => None,
+        Some(s) => Some(CurrencyCode::new(s).map_err(|e| reject("currency", e.to_string(), s))?),
+    };
+    let unit_price = validate_price(raw.price_minor_units, currency)
+        .map_err(|reason| reject("price_minor_units", reason, ""))?;
+    let availability = match &raw.availability {
+        None => None,
+        Some(s) => Some(parse_availability(s).ok_or_else(|| {
+            reject(
+                "availability",
+                format!("'{s}' is not a recognized availability status"),
+                s,
+            )
+        })?),
+    };
+    let particle_size_range_um =
+        validate_particle_size(raw.particle_size_min_um, raw.particle_size_max_um)
+            .map_err(|e| reject("particle_size_min_um", e.to_string(), ""))?;
+
+    Ok(CommercialPrecursorOffer {
+        offer_id: CommercialOfferId(raw.offer_id.clone()),
+        manufacturer: raw.manufacturer,
+        product_name: raw.product_name,
+        composition,
+        provenance: OfferProvenance {
+            source_type,
+            source_identifier: raw
+                .source_identifier
+                .unwrap_or_else(|| raw.offer_id.clone()),
+            retrieved_at: raw.retrieved_at,
+            supplied_by: None,
+            license_or_terms: None,
+            checksum: None,
+        },
+        formula: raw.formula,
+        catalog_number: raw.catalog_number,
+        cas_number: raw.cas_number.as_deref().map(CasNumber::new),
+        grade: raw.grade,
+        purity: raw.purity,
+        package_mass: raw
+            .package_mass_g
+            .map(PackageMass::new)
+            .transpose()
+            .map_err(|e| {
+                reject(
+                    "package_mass_g",
+                    e.to_string(),
+                    &raw.package_mass_g.unwrap_or_default().to_string(),
+                )
+            })?,
+        unit_price,
+        availability,
+        lead_time_days: raw.lead_time_days,
+        physical_form: raw.physical_form,
+        particle_size_range_um,
+        country_region: raw.country_region,
+        product_url: raw.product_url,
+        tags: raw.tags.unwrap_or_default().into_iter().collect(),
+        notes: raw.notes,
+    })
+}
+
+#[cfg(feature = "serde")]
 pub(crate) fn load_json_impl(
     json_text: &str,
     mode: CommercialCatalogLoadMode,
 ) -> std::result::Result<(CommercialPrecursorCatalog, CommercialCatalogLoadReport), ProviderError> {
-    #[derive(serde::Deserialize)]
-    struct CatalogFile {
-        offers: Vec<serde_json::Value>,
-    }
-    #[derive(serde::Deserialize)]
-    struct RawOffer {
-        offer_id: String,
-        manufacturer: String,
-        product_name: String,
-        formula: String,
-        source_type: String,
-        source_identifier: Option<String>,
-        catalog_number: Option<String>,
-        cas_number: Option<String>,
-        grade: Option<String>,
-        purity: Option<PurityFraction>,
-        package_mass_g: Option<f64>,
-        price_minor_units: Option<u64>,
-        currency: Option<String>,
-        availability: Option<String>,
-        lead_time_days: Option<u32>,
-        physical_form: Option<String>,
-        particle_size_min_um: Option<f64>,
-        particle_size_max_um: Option<f64>,
-        country_region: Option<String>,
-        product_url: Option<String>,
-        retrieved_at: Option<String>,
-        tags: Option<Vec<String>>,
-        notes: Option<String>,
-    }
-
     let file: CatalogFile = serde_json::from_str(json_text)
         .map_err(|e| ProviderError::MalformedRecord(format!("catalog file: {e}")))?;
 
-    let mut accepted = Vec::new();
-    let mut rejected = Vec::new();
-    let mut seen_ids: BTreeSet<String> = BTreeSet::new();
-
+    let mut rows = RowCollector::new(mode);
     for (row, value) in file.offers.into_iter().enumerate() {
-        let convert = || -> Result<CommercialPrecursorOffer, RejectedOffer> {
-            let raw: RawOffer =
-                serde_json::from_value(value.clone()).map_err(|e| RejectedOffer {
-                    row,
-                    offer_id: value
-                        .get("offer_id")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or_default()
-                        .to_string(),
-                    field: "row".to_string(),
-                    reason: e.to_string(),
-                    original_value: value.to_string(),
-                })?;
-            let reject = |field_name: &str, reason: String, original_value: &str| RejectedOffer {
-                row,
-                offer_id: raw.offer_id.clone(),
-                field: field_name.to_string(),
-                reason,
-                original_value: original_value.to_string(),
-            };
-
-            let composition = parse_formula(&raw.formula)
-                .map_err(|e| reject("formula", e.to_string(), &raw.formula))?;
-            let source_type = parse_source_type(&raw.source_type).ok_or_else(|| {
-                reject(
-                    "source_type",
-                    format!("'{}' is not a recognized source type", raw.source_type),
-                    &raw.source_type,
-                )
-            })?;
-            let currency = match &raw.currency {
-                None => None,
-                Some(s) => {
-                    Some(CurrencyCode::new(s).map_err(|e| reject("currency", e.to_string(), s))?)
-                }
-            };
-            let unit_price = validate_price(raw.price_minor_units, currency)
-                .map_err(|reason| reject("price_minor_units", reason, ""))?;
-            let availability = match &raw.availability {
-                None => None,
-                Some(s) => Some(parse_availability(s).ok_or_else(|| {
-                    reject(
-                        "availability",
-                        format!("'{s}' is not a recognized availability status"),
-                        s,
-                    )
-                })?),
-            };
-            let particle_size_range_um =
-                validate_particle_size(raw.particle_size_min_um, raw.particle_size_max_um)
-                    .map_err(|e| reject("particle_size_min_um", e.to_string(), ""))?;
-
-            Ok(CommercialPrecursorOffer {
-                offer_id: CommercialOfferId(raw.offer_id.clone()),
-                manufacturer: raw.manufacturer,
-                product_name: raw.product_name,
-                composition,
-                provenance: OfferProvenance {
-                    source_type,
-                    source_identifier: raw
-                        .source_identifier
-                        .unwrap_or_else(|| raw.offer_id.clone()),
-                    retrieved_at: raw.retrieved_at,
-                    supplied_by: None,
-                    license_or_terms: None,
-                    checksum: None,
-                },
-                formula: raw.formula,
-                catalog_number: raw.catalog_number,
-                cas_number: raw.cas_number.as_deref().map(CasNumber::new),
-                grade: raw.grade,
-                purity: raw.purity,
-                package_mass: raw
-                    .package_mass_g
-                    .map(PackageMass::new)
-                    .transpose()
-                    .map_err(|e| {
-                        reject(
-                            "package_mass_g",
-                            e.to_string(),
-                            &raw.package_mass_g.unwrap_or_default().to_string(),
-                        )
-                    })?,
-                unit_price,
-                availability,
-                lead_time_days: raw.lead_time_days,
-                physical_form: raw.physical_form,
-                particle_size_range_um,
-                country_region: raw.country_region,
-                product_url: raw.product_url,
-                tags: raw.tags.unwrap_or_default().into_iter().collect(),
-                notes: raw.notes,
-            })
-        };
-
-        match convert() {
-            Ok(offer) => {
-                if !seen_ids.insert(offer.offer_id.0.clone()) {
-                    rejected.push(RejectedOffer {
-                        row,
-                        offer_id: offer.offer_id.0.clone(),
-                        field: "offer_id".to_string(),
-                        reason: "duplicate offer_id within this load".to_string(),
-                        original_value: offer.offer_id.0.clone(),
-                    });
-                    continue;
-                }
-                accepted.push(offer);
-            }
-            Err(rejection) => {
-                if mode == CommercialCatalogLoadMode::Strict {
-                    return Err(ProviderError::MalformedRecord(format!(
-                        "row {}: field '{}': {}",
-                        rejection.row, rejection.field, rejection.reason
-                    )));
-                }
-                rejected.push(rejection);
-            }
-        }
+        rows.push(row, parse_json_offer(&value, row))?;
     }
-
-    let (catalog, from_offers_report) = CommercialPrecursorCatalog::from_offers(accepted);
-    Ok((
-        catalog,
-        CommercialCatalogLoadReport {
-            accepted: from_offers_report.accepted,
-            duplicate_offer_ids_collapsed: from_offers_report.duplicate_offer_ids_collapsed,
-            rejected,
-        },
-    ))
+    Ok(rows.finish())
 }
 
 #[cfg(test)]

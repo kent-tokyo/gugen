@@ -6,7 +6,8 @@ use super::model::{
     CommercialCatalogError, CommercialCombination, CommercialExclusion, CommercialExclusionCode,
     CommercialOfferId, CommercialPlanAssessment, CommercialPlanningConfig,
     CommercialPlanningRequest, CommercialPrecursorCatalog, CommercialPrecursorOffer,
-    CommercialRankingPolicy, CommercialWarning, SearchBudgetSummary, UnresolvedCommercialField,
+    CommercialRankingPolicy, CommercialWarning, Money, SearchBudgetSummary,
+    UnresolvedCommercialField,
 };
 use super::quantity::{compute_offer_quantity, molar_mass_g_per_mol, unresolved_fields_for};
 use super::search::{
@@ -88,57 +89,24 @@ fn resolve_target_scale(
     target_mass / target_basis_grams
 }
 
-/// Always ranks via `CommercialRankingPolicy::Balanced` -- unchanged from
-/// this function's pre-24C behavior. See
-/// `assess_commercial_precursors_with_policy` for named-policy selection.
-pub fn assess_commercial_precursors(
-    plan: &SynthesisPlan,
-    catalog: &CommercialPrecursorCatalog,
-    request: &CommercialPlanningRequest,
-    config: &CommercialPlanningConfig,
-) -> Result<CommercialPlanAssessment, CommercialCatalogError> {
-    assess_commercial_precursors_with_policy(
-        plan,
-        catalog,
-        request,
-        config,
-        CommercialRankingPolicy::Balanced,
-    )
+/// The catalog offers surviving hard constraints, one row per precursor.
+struct PrecursorMatches<'a> {
+    rows: Vec<Vec<OfferCandidate<'a>>>,
+    row_meta: Vec<(PrecursorId, Composition, u64, f64)>,
+    unmatched_precursors: Vec<(PrecursorId, Composition)>,
+    rejected_offers: Vec<CommercialExclusion>,
+    any_row_truncated: bool,
 }
 
-pub fn assess_commercial_precursors_with_policy(
+fn match_offers<'a>(
     plan: &SynthesisPlan,
-    catalog: &CommercialPrecursorCatalog,
+    reaction: &'a BalancedReaction,
+    catalog: &'a CommercialPrecursorCatalog,
     request: &CommercialPlanningRequest,
     config: &CommercialPlanningConfig,
-    policy: CommercialRankingPolicy,
-) -> Result<CommercialPlanAssessment, CommercialCatalogError> {
-    validate_request(request)?;
-
-    let Some(reaction) = &plan.balanced_reaction else {
-        return Ok(degraded_assessment(
-            plan,
-            "plan has no balanced reaction; nothing to match against the catalog".to_string(),
-            WarningSeverity::Caution,
-        ));
-    };
-
-    if plan.precursors.len() != reaction.reactants().len() {
-        return Ok(degraded_assessment(
-            plan,
-            format!(
-                "plan.precursors (len {}) and plan.balanced_reaction.reactants (len {}) are not \
-                 the same length; cannot align precursor identities with reaction stoichiometry",
-                plan.precursors.len(),
-                reaction.reactants().len()
-            ),
-            WarningSeverity::Severe,
-        ));
-    }
-
-    let mut warnings = Vec::new();
-    let scale = resolve_target_scale(request, reaction, &mut warnings);
-
+    scale: f64,
+    warnings: &mut Vec<CommercialWarning>,
+) -> PrecursorMatches<'a> {
     let mut unmatched_precursors = Vec::new();
     let mut rejected_offers = Vec::new();
     let mut any_row_truncated = false;
@@ -221,28 +189,187 @@ pub fn assess_commercial_precursors_with_policy(
         rows.push(survivors);
     }
 
+    PrecursorMatches {
+        rows,
+        row_meta,
+        unmatched_precursors,
+        rejected_offers,
+        any_row_truncated,
+    }
+}
+
+/// Returns the chosen index vectors, how many combinations were evaluated,
+/// and the size of the whole combination space.
+fn search_by_policy(
+    rows: &[Vec<OfferCandidate<'_>>],
+    config: &CommercialPlanningConfig,
+    max_total_cost: Option<Money>,
+    policy: CommercialRankingPolicy,
+    pareto_excluded_for_missing_data: &mut usize,
+) -> (Vec<Vec<usize>>, usize, u64) {
+    match policy {
+        // `MinimumUnresolvedData` is `Balanced`'s ordering by
+        // construction (see the enum variant's own doc comment) --
+        // both reuse `search_combinations` unmodified.
+        CommercialRankingPolicy::Balanced | CommercialRankingPolicy::MinimumUnresolvedData => {
+            search_combinations(rows, config, max_total_cost)
+        }
+        CommercialRankingPolicy::CostFirst
+        | CommercialRankingPolicy::LeadTimeFirst
+        | CommercialRankingPolicy::PurityFirst => {
+            ranked_search_by_policy(rows, config, max_total_cost, policy)
+        }
+        CommercialRankingPolicy::Pareto => {
+            let (indices, evaluated, total_space, excluded) =
+                pareto_search(rows, config, max_total_cost);
+            *pareto_excluded_for_missing_data = excluded;
+            (indices, evaluated, total_space)
+        }
+    }
+}
+
+fn unresolved_fields_in(combinations: &[CommercialCombination]) -> Vec<UnresolvedCommercialField> {
+    let mut unresolved_commercial_fields: Vec<UnresolvedCommercialField> = Vec::new();
+    let mut unresolved_seen: BTreeSet<(PrecursorId, CommercialOfferId, &'static str)> =
+        BTreeSet::new();
+    for combination in combinations {
+        for selection in &combination.selections {
+            for &field in &selection.unresolved_fields {
+                let key = (
+                    selection.precursor.clone(),
+                    selection.offer_id.clone(),
+                    field,
+                );
+                if unresolved_seen.insert(key) {
+                    unresolved_commercial_fields.push(UnresolvedCommercialField {
+                        precursor: selection.precursor.clone(),
+                        offer_id: selection.offer_id.clone(),
+                        field,
+                    });
+                }
+            }
+        }
+    }
+    unresolved_commercial_fields
+}
+
+fn warn_about_cost_ceiling(
+    request: &CommercialPlanningRequest,
+    every_precursor_has_a_match: bool,
+    evaluated: usize,
+    combinations: &[CommercialCombination],
+    warnings: &mut Vec<CommercialWarning>,
+) {
+    if request.max_total_cost.is_some()
+        && every_precursor_has_a_match
+        && evaluated > 0
+        && combinations.is_empty()
+    {
+        // `evaluated > 0` rules out a zero-precursor plan (nothing was ever
+        // searched, so there's nothing to blame on the ceiling). Phrased
+        // over "the evaluated search space", not the whole combination
+        // space -- the heuristic tier can exhaust its budget without
+        // examining every combination, so claiming "all combinations
+        // exceeded the ceiling" would overclaim on that path (the
+        // is_exhaustive warning already flags that the search was
+        // incomplete; this warning must not contradict it).
+        warnings.push(CommercialWarning {
+            message: "no combination in the evaluated search space satisfied max_total_cost"
+                .to_string(),
+            severity: WarningSeverity::Caution,
+        });
+    } else if let Some(max_total_cost) = request.max_total_cost
+        && combinations.iter().any(|c| {
+            c.total_cost
+                .is_none_or(|cost| cost.currency() != max_total_cost.currency())
+        })
+    {
+        warnings.push(CommercialWarning {
+            message: "max_total_cost could not be verified for one or more combinations \
+                whose total cost is unknown or in a different currency"
+                .to_string(),
+            severity: WarningSeverity::Caution,
+        });
+    }
+}
+
+/// Always ranks via `CommercialRankingPolicy::Balanced` -- unchanged from
+/// this function's pre-24C behavior. See
+/// `assess_commercial_precursors_with_policy` for named-policy selection.
+pub fn assess_commercial_precursors(
+    plan: &SynthesisPlan,
+    catalog: &CommercialPrecursorCatalog,
+    request: &CommercialPlanningRequest,
+    config: &CommercialPlanningConfig,
+) -> Result<CommercialPlanAssessment, CommercialCatalogError> {
+    assess_commercial_precursors_with_policy(
+        plan,
+        catalog,
+        request,
+        config,
+        CommercialRankingPolicy::Balanced,
+    )
+}
+
+pub fn assess_commercial_precursors_with_policy(
+    plan: &SynthesisPlan,
+    catalog: &CommercialPrecursorCatalog,
+    request: &CommercialPlanningRequest,
+    config: &CommercialPlanningConfig,
+    policy: CommercialRankingPolicy,
+) -> Result<CommercialPlanAssessment, CommercialCatalogError> {
+    validate_request(request)?;
+
+    let Some(reaction) = &plan.balanced_reaction else {
+        return Ok(degraded_assessment(
+            plan,
+            "plan has no balanced reaction; nothing to match against the catalog".to_string(),
+            WarningSeverity::Caution,
+        ));
+    };
+
+    if plan.precursors.len() != reaction.reactants().len() {
+        return Ok(degraded_assessment(
+            plan,
+            format!(
+                "plan.precursors (len {}) and plan.balanced_reaction.reactants (len {}) are not \
+                 the same length; cannot align precursor identities with reaction stoichiometry",
+                plan.precursors.len(),
+                reaction.reactants().len()
+            ),
+            WarningSeverity::Severe,
+        ));
+    }
+
+    let mut warnings = Vec::new();
+    let scale = resolve_target_scale(request, reaction, &mut warnings);
+
+    let PrecursorMatches {
+        rows,
+        row_meta,
+        unmatched_precursors,
+        rejected_offers,
+        any_row_truncated,
+    } = match_offers(
+        plan,
+        reaction,
+        catalog,
+        request,
+        config,
+        scale,
+        &mut warnings,
+    );
+
     let every_precursor_has_a_match = unmatched_precursors.is_empty();
     let mut pareto_excluded_for_missing_data = 0usize;
     let (index_vectors, evaluated, total_space) = if every_precursor_has_a_match {
-        match policy {
-            // `MinimumUnresolvedData` is `Balanced`'s ordering by
-            // construction (see the enum variant's own doc comment) --
-            // both reuse `search_combinations` unmodified.
-            CommercialRankingPolicy::Balanced | CommercialRankingPolicy::MinimumUnresolvedData => {
-                search_combinations(&rows, config, request.max_total_cost)
-            }
-            CommercialRankingPolicy::CostFirst
-            | CommercialRankingPolicy::LeadTimeFirst
-            | CommercialRankingPolicy::PurityFirst => {
-                ranked_search_by_policy(&rows, config, request.max_total_cost, policy)
-            }
-            CommercialRankingPolicy::Pareto => {
-                let (indices, evaluated, total_space, excluded) =
-                    pareto_search(&rows, config, request.max_total_cost);
-                pareto_excluded_for_missing_data = excluded;
-                (indices, evaluated, total_space)
-            }
-        }
+        search_by_policy(
+            &rows,
+            config,
+            request.max_total_cost,
+            policy,
+            &mut pareto_excluded_for_missing_data,
+        )
     } else {
         (Vec::new(), 0, 0)
     };
@@ -280,59 +407,14 @@ pub fn assess_commercial_precursors_with_policy(
         .map(|indices| build_combination(indices, &rows, &row_meta))
         .collect();
 
-    let mut unresolved_commercial_fields: Vec<UnresolvedCommercialField> = Vec::new();
-    let mut unresolved_seen: BTreeSet<(PrecursorId, CommercialOfferId, &'static str)> =
-        BTreeSet::new();
-    for combination in &combinations {
-        for selection in &combination.selections {
-            for &field in &selection.unresolved_fields {
-                let key = (
-                    selection.precursor.clone(),
-                    selection.offer_id.clone(),
-                    field,
-                );
-                if unresolved_seen.insert(key) {
-                    unresolved_commercial_fields.push(UnresolvedCommercialField {
-                        precursor: selection.precursor.clone(),
-                        offer_id: selection.offer_id.clone(),
-                        field,
-                    });
-                }
-            }
-        }
-    }
-
-    if request.max_total_cost.is_some()
-        && every_precursor_has_a_match
-        && evaluated > 0
-        && combinations.is_empty()
-    {
-        // `evaluated > 0` rules out a zero-precursor plan (nothing was ever
-        // searched, so there's nothing to blame on the ceiling). Phrased
-        // over "the evaluated search space", not the whole combination
-        // space -- the heuristic tier can exhaust its budget without
-        // examining every combination, so claiming "all combinations
-        // exceeded the ceiling" would overclaim on that path (the
-        // is_exhaustive warning already flags that the search was
-        // incomplete; this warning must not contradict it).
-        warnings.push(CommercialWarning {
-            message: "no combination in the evaluated search space satisfied max_total_cost"
-                .to_string(),
-            severity: WarningSeverity::Caution,
-        });
-    } else if let Some(max_total_cost) = request.max_total_cost
-        && combinations.iter().any(|c| {
-            c.total_cost
-                .is_none_or(|cost| cost.currency() != max_total_cost.currency())
-        })
-    {
-        warnings.push(CommercialWarning {
-            message: "max_total_cost could not be verified for one or more combinations \
-                whose total cost is unknown or in a different currency"
-                .to_string(),
-            severity: WarningSeverity::Caution,
-        });
-    }
+    let unresolved_commercial_fields = unresolved_fields_in(&combinations);
+    warn_about_cost_ceiling(
+        request,
+        every_precursor_has_a_match,
+        evaluated,
+        &combinations,
+        &mut warnings,
+    );
 
     Ok(CommercialPlanAssessment {
         plan_id: plan.plan_id.clone(),
