@@ -131,11 +131,12 @@
 //! breaking), `HydroxideToOxideGrammar`'s missing metal-presence guard is
 //! fixed, and `process.rs`'s condition-conflict-resolution code moved to
 //! `condition_precedents.rs` (no public API change).
-//! v0.8.1 was tagged but never published to crates.io; its changes first
-//! ship in v0.8.2, which also adds the Phase 40 audit-only
-//! integration/provenance envelopes, the Phase 41 structure-fingerprint
-//! boundary, and dependency updates.
-//! **v0.8.2 is published** (crates.io, tagged `v0.8.2`). See `CHANGELOG.md`
+//! v0.8.2 adds the Phase 40 audit-only integration/provenance envelopes,
+//! the Phase 41 structure-fingerprint boundary, and dependency updates.
+//! v0.8.1 and v0.8.2 were tagged but never published to crates.io; their
+//! changes first ship in v0.8.3, which also speeds up precursor search
+//! without changing results.
+//! **v0.8.3 is published** (crates.io, tagged `v0.8.3`). See `CHANGELOG.md`
 //! for the user-facing summary.
 
 #![forbid(unsafe_code)]

@@ -4,21 +4,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-25
+
+**Note for crates.io users:** `0.8.1` and `0.8.2` were tagged in git but
+never published to crates.io. `0.8.3` is therefore the first crates.io
+release after `0.8.0`, and upgrading from `0.8.0` also picks up everything
+listed under `[0.8.2]` and `[0.8.1]` below, including the
+**Changed (breaking)** section of `[0.8.1]` (private `min`/`max` fields on
+`TemperatureRange`, `DurationRange`, `PressureRange`, `RampRateRange` and
+`ParticleSizeRangeUm`; use the accessor methods instead).
+
 ### Changed
 
 - Faster precursor search, with identical results: the byproduct subsets for
   one precursor set now share a single exact-rational elimination, element-set
   checks use bit masks, and duplicate detection no longer rebuilds keys.
+- Internal refactoring: split large Planner, commercial-catalog, process and
+  scoring functions, and shared the test/example helpers, without changing
+  the public API or behavior.
 
 ## [0.8.2] - 2026-12-11
 
-**Note for crates.io users:** `0.8.1` was tagged in git but never published
-to crates.io and has no GitHub Release. `0.8.2` is therefore the first
-crates.io release after `0.8.0`, and upgrading from `0.8.0` also picks up
-everything listed under `[0.8.1]` below, including its
-**Changed (breaking)** section (private `min`/`max` fields on
-`TemperatureRange`, `DurationRange`, `PressureRange`, `RampRateRange` and
-`ParticleSizeRangeUm`; use the accessor methods instead).
+**Note for crates.io users:** `0.8.2` was tagged and has a GitHub Release,
+but was never published to crates.io; its changes first ship there in
+`0.8.3`.
 
 ### Added
 

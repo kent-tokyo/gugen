@@ -14,18 +14,19 @@
 （evidence）・仮定（assumption）・未確定条件（unresolved）を明示したまま、
 機械可読な形で返します。実験の成功を保証するものではありません。
 
-> **ステータス：v0.8.2 公開済み**（統合・出典envelope、構造fingerprint境界、
-> 依存更新。詳細はCHANGELOG.md参照）。
+> **ステータス：v0.8.3 公開済み**（結果を変えずに前駆体探索を高速化。
+> 詳細はCHANGELOG.md参照）。
 > [crates.io](https://crates.io/crates/gugen) /
 > [docs.rs](https://docs.rs/gugen) /
-> [v0.8.2リリース](https://github.com/kent-tokyo/gugen/releases/tag/v0.8.2)。
-> v0.8.2ではPhase 40の監査専用の統合・出典envelopeと、Phase 41の
+> [v0.8.3リリース](https://github.com/kent-tokyo/gugen/releases/tag/v0.8.3)。
+> v0.8.3は、タグのみでcrates.ioに公開されなかったv0.8.1とv0.8.2の変更を
+> 含む最初のcrates.ioリリースでもあります。v0.8.2ではPhase 40の監査専用の統合・出典envelopeと、Phase 41の
 > 呼び出し側提供の構造fingerprint境界を追加し、依存を更新しました
-> （`rustix`の勧告対応、`chematic-crystal` 1.3を含む）。また、タグのみで
-> crates.ioに公開されなかったv0.8.1の変更（オフラインのreaction-network
+> （`rustix`の勧告対応、`chematic-crystal` 1.3を含む）。v0.8.1の
+> 主な変更は、オフラインのreaction-network
 > 取り込み、組成検索、固定式のranking/portfolio境界、比較protocol検証、
-> 工程範囲型の`min`/`max`フィールド非公開化〔破壊的変更〕）を含む
-> 最初のcrates.ioリリースです。破壊的変更の全リストと移行方法については
+> 工程範囲型の`min`/`max`フィールド非公開化（破壊的変更）
+> です。破壊的変更の全リストと移行方法については
 > [`CHANGELOG.md`](CHANGELOG.md)を参照してください。
 
 ## ブラウザで試す

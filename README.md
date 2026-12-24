@@ -15,19 +15,20 @@ solid-state process plans — each with its evidence, assumptions, and
 unresolved conditions kept explicit and machine-readable. It does not
 predict experimental success.
 
-> **Status: v0.8.2 published** (integration/provenance envelopes,
-> structure-fingerprint boundary, and dependency updates -- see CHANGELOG.md).
+> **Status: v0.8.3 published** (faster precursor search with identical
+> results -- see CHANGELOG.md).
 > [crates.io](https://crates.io/crates/gugen) /
-> [docs.rs](https://docs.rs/gugen) / [v0.8.2 release](https://github.com/kent-tokyo/gugen/releases/tag/v0.8.2).
-> v0.8.2 adds the Phase 40 audit-only integration/provenance envelopes and
-> the Phase 41 caller-supplied structure-fingerprint boundary, and updates
-> dependencies (including a `rustix` advisory fix and `chematic-crystal`
-> 1.3). It is also the first crates.io release of the v0.8.1 changes
-> (v0.8.1 was tagged but not published): offline reaction-network
-> ingestion, composition retrieval, fixed ranking/portfolio boundaries,
-> comparative-protocol validation, and private `min`/`max` fields on the
-> process range types (breaking). See [`CHANGELOG.md`](CHANGELOG.md) for
-> the full breaking-change list and migration notes.
+> [docs.rs](https://docs.rs/gugen) / [v0.8.3 release](https://github.com/kent-tokyo/gugen/releases/tag/v0.8.3).
+> v0.8.3 is also the first crates.io release of the v0.8.1 and v0.8.2
+> changes (both were tagged but not published there). v0.8.2 added the Phase
+> 40 audit-only integration/provenance envelopes and the Phase 41
+> caller-supplied structure-fingerprint boundary, and updated dependencies
+> (including a `rustix` advisory fix and `chematic-crystal` 1.3). v0.8.1
+> added offline reaction-network ingestion, composition retrieval, fixed
+> ranking/portfolio boundaries, comparative-protocol validation, and made
+> private the `min`/`max` fields on the process range types (breaking). See
+> [`CHANGELOG.md`](CHANGELOG.md) for the full breaking-change list and
+> migration notes.
 
 ## Try it in your browser
 
