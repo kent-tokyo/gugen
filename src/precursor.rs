@@ -215,7 +215,10 @@ enum TieBreakMode<'a> {
 #[derive(Debug, Clone)]
 struct SearchState {
     chosen: Vec<usize>,
-    missing: BTreeSet<Element>,
+    /// Union of the chosen candidates' elements, as an [`ElementMasks`] mask.
+    elements: u128,
+    /// Target elements not covered yet, as an [`ElementMasks`] mask.
+    missing: u128,
     priority: SearchPriority,
     /// Diagnostic-only field (Phase 30.5): production's own frontier
     /// behavior is unchanged, since `search_precursor_sets` only ever
@@ -285,6 +288,64 @@ impl PartialOrd for SearchState {
     }
 }
 
+/// Element sets as bit masks over every element one search can meet, so the
+/// per-child set checks don't allocate. Bits follow `Element`'s own ordering
+/// (at most 118 distinct elements exist, so `u128` always fits).
+struct ElementMasks {
+    table: Vec<Element>,
+    per_candidate: Vec<u128>,
+    target: u128,
+    byproduct: u128,
+    forbidden: u128,
+}
+
+impl ElementMasks {
+    fn new(
+        candidates: &[PrecursorCandidate],
+        target: &Composition,
+        byproducts: &[Composition],
+        forbidden: &BTreeSet<Element>,
+    ) -> Self {
+        let table: BTreeSet<Element> = candidates
+            .iter()
+            .map(|c| &c.composition)
+            .chain(std::iter::once(target))
+            .chain(byproducts)
+            .flat_map(Composition::elements)
+            .collect();
+        let table: Vec<Element> = table.into_iter().collect();
+        let mask = |elements: &mut dyn Iterator<Item = Element>| -> u128 {
+            elements
+                .filter_map(|e| table.binary_search(&e).ok())
+                .fold(0, |m, bit| m | (1 << bit))
+        };
+        let per_candidate = candidates
+            .iter()
+            .map(|c| mask(&mut c.composition.elements()))
+            .collect();
+        let target = mask(&mut target.elements());
+        let byproduct = mask(&mut byproducts.iter().flat_map(Composition::elements));
+        let forbidden = mask(&mut forbidden.iter().copied());
+        Self {
+            table,
+            per_candidate,
+            target,
+            byproduct,
+            forbidden,
+        }
+    }
+
+    /// The elements in `mask`, in `Element` order.
+    fn elements(&self, mask: u128) -> Vec<Element> {
+        self.table
+            .iter()
+            .enumerate()
+            .filter(|&(bit, _)| mask & (1 << bit) != 0)
+            .map(|(_, &e)| e)
+            .collect()
+    }
+}
+
 /// Builds the child state formed by adding candidate index `next` to
 /// `parent_chosen`, or `None` if this specific addition is a monotonic
 /// dead end (introduces a forbidden element, or an element neither the
@@ -300,12 +361,11 @@ impl PartialOrd for SearchState {
 #[allow(clippy::too_many_arguments)]
 fn try_extend_state(
     parent_chosen: &[usize],
+    parent_elements: u128,
     parent_missing_len: usize,
     next: usize,
     candidates: &[PrecursorCandidate],
-    target_elements: &BTreeSet<Element>,
-    byproduct_elements: &BTreeSet<Element>,
-    forbidden_elements: &BTreeSet<Element>,
+    masks: &ElementMasks,
     tie_break_mode: &TieBreakMode<'_>,
     rejected: &mut Vec<RejectedCandidate>,
 ) -> Option<SearchState> {
@@ -313,15 +373,11 @@ fn try_extend_state(
     chosen.extend_from_slice(parent_chosen);
     chosen.push(next);
 
-    let combo_elements: BTreeSet<Element> = chosen
-        .iter()
-        .flat_map(|&i| candidates[i].composition.elements())
-        .collect();
+    let elements = parent_elements | masks.per_candidate[next];
 
-    if let Some(bad) = combo_elements
-        .iter()
-        .find(|e| forbidden_elements.contains(e))
-    {
+    let forbidden = elements & masks.forbidden;
+    if forbidden != 0 {
+        let bad = masks.table[forbidden.trailing_zeros() as usize];
         rejected.push(RejectedCandidate {
             precursors: chosen.iter().map(|&i| candidates[i].id.clone()).collect(),
             reason_codes: vec![RejectionCode::ForbiddenElementPresent],
@@ -333,12 +389,8 @@ fn try_extend_state(
         return None;
     }
 
-    let unremovable: Vec<Element> = combo_elements
-        .difference(target_elements)
-        .filter(|e| !byproduct_elements.contains(e))
-        .copied()
-        .collect();
-    if !unremovable.is_empty() {
+    let unremovable = elements & !masks.target & !masks.byproduct;
+    if unremovable != 0 {
         rejected.push(RejectedCandidate {
             precursors: chosen.iter().map(|&i| candidates[i].id.clone()).collect(),
             reason_codes: vec![RejectionCode::UnsupportedByproductRequired],
@@ -346,18 +398,15 @@ fn try_extend_state(
                 "precursor set introduces element(s) with no curated byproduct to remove \
                 them: {} -- every larger combination built on this one is pruned for the \
                 same reason",
-                join_symbols(&unremovable)
+                join_symbols(&masks.elements(unremovable))
             ),
         });
         return None;
     }
 
-    let missing: BTreeSet<Element> = target_elements
-        .difference(&combo_elements)
-        .copied()
-        .collect();
+    let missing = masks.target & !elements;
     let priority = SearchPriority {
-        elements_missing: missing.len(),
+        elements_missing: missing.count_ones() as usize,
         depth: chosen.len(),
     };
     let tie_break_key = match tie_break_mode {
@@ -374,12 +423,13 @@ fn try_extend_state(
             // candidate newly cover, relative to the parent state --
             // derivable from the two `missing` set sizes alone, no new
             // per-state data needed.
-            let marginal = parent_missing_len.saturating_sub(missing.len());
+            let marginal = parent_missing_len.saturating_sub(missing.count_ones() as usize);
             TieBreakKey::MarginalCoverage(std::cmp::Reverse(marginal))
         }
     };
     Some(SearchState {
         chosen,
+        elements,
         missing,
         priority,
         tie_break_key,
@@ -446,40 +496,18 @@ impl CanonicalReactionKey {
     }
 }
 
-/// Attempts a stoichiometric balance for a state whose chosen candidates
-/// already cover every target element, recording an accept or a
-/// `NoStoichiometricBalance`/`DuplicatePlan` rejection. Unchanged
-/// balance-then-dedup logic from the previous exhaustive search, just
-/// invoked once per complete frontier state instead of once per
-/// eagerly-generated combination. Returns the number of `balance::balance`
-/// calls made, so the caller can report it alongside budget-exhaustion
-/// diagnostics (this function makes gugen's own only repeated expensive
-/// operation inside `search_precursor_sets` -- candidates themselves
-/// arrive pre-materialized, so this search makes no provider calls of
-/// its own to budget separately).
-fn evaluate_complete_state(
-    chosen: &[usize],
-    candidates: &[PrecursorCandidate],
+/// The straightforward form of `balance::balance_with_byproducts`: one
+/// `balance::balance` call per byproduct subset.
+fn balance_each_subset(
+    reactants: &[Composition],
     target: &Composition,
-    byproduct_subsets: &[Vec<Composition>],
-    accepted: &mut Vec<AcceptedPrecursorSet>,
-    rejected: &mut Vec<RejectedCandidate>,
-) -> Result<usize> {
-    let chosen_candidates: Vec<&PrecursorCandidate> =
-        chosen.iter().map(|&i| &candidates[i]).collect();
-    let ids: Vec<PrecursorId> = chosen_candidates.iter().map(|c| c.id.clone()).collect();
-    let reactant_compositions: Vec<Composition> = chosen_candidates
-        .iter()
-        .map(|c| c.composition.clone())
-        .collect();
-
-    let mut found = Vec::new();
-    let mut balance_calls = 0usize;
-    for subset in byproduct_subsets {
+    byproducts: &[Composition],
+    byproduct_subsets: &[Vec<usize>],
+) -> Result<(Vec<BalancedReaction>, usize)> {
+    for (index, subset) in byproduct_subsets.iter().enumerate() {
         let mut products = vec![target.clone()];
-        products.extend(subset.iter().cloned());
-        balance_calls += 1;
-        let results = balance::balance(&reactant_compositions, &products)?;
+        products.extend(subset.iter().map(|&i| byproducts[i].clone()));
+        let results = balance::balance(reactants, &products)?;
         // `balance()` only guarantees positive coefficients among the
         // species it *keeps* -- it silently drops any species (on either
         // side) whose solved coefficient is zero, including `target`
@@ -495,10 +523,59 @@ fn evaluate_complete_state(
             .filter(|reaction| reaction.products().iter().any(|s| &s.composition == target))
             .collect();
         if !genuine.is_empty() {
-            found = genuine;
-            break;
+            return Ok((genuine, index + 1));
         }
     }
+    Ok((Vec::new(), byproduct_subsets.len()))
+}
+
+/// Attempts a stoichiometric balance for a state whose chosen candidates
+/// already cover every target element, recording an accept or a
+/// `NoStoichiometricBalance`/`DuplicatePlan` rejection. Unchanged
+/// balance-then-dedup logic from the previous exhaustive search, just
+/// invoked once per complete frontier state instead of once per
+/// eagerly-generated combination. Returns the number of `balance::balance`
+/// calls made, so the caller can report it alongside budget-exhaustion
+/// diagnostics (this function makes gugen's own only repeated expensive
+/// operation inside `search_precursor_sets` -- candidates themselves
+/// arrive pre-materialized, so this search makes no provider calls of
+/// its own to budget separately).
+#[allow(clippy::too_many_arguments)]
+fn evaluate_complete_state(
+    chosen: &[usize],
+    candidates: &[PrecursorCandidate],
+    target: &Composition,
+    byproducts: &[Composition],
+    byproduct_subsets: &[Vec<usize>],
+    accepted: &mut Vec<AcceptedPrecursorSet>,
+    // `CanonicalReactionKey` of each `accepted` entry, same order.
+    accepted_keys: &mut Vec<CanonicalReactionKey>,
+    rejected: &mut Vec<RejectedCandidate>,
+) -> Result<usize> {
+    let chosen_candidates: Vec<&PrecursorCandidate> =
+        chosen.iter().map(|&i| &candidates[i]).collect();
+    let ids: Vec<PrecursorId> = chosen_candidates.iter().map(|c| c.id.clone()).collect();
+    let reactant_compositions: Vec<Composition> = chosen_candidates
+        .iter()
+        .map(|c| c.composition.clone())
+        .collect();
+
+    let (found, balance_calls) = match balance::balance_with_byproducts(
+        &reactant_compositions,
+        target,
+        byproducts,
+        byproduct_subsets,
+    ) {
+        Ok(result) => result,
+        // Arithmetic overflow on the full matrix: retry one subset at a time,
+        // where unused byproduct columns cannot overflow.
+        Err(_) => balance_each_subset(
+            &reactant_compositions,
+            target,
+            byproducts,
+            byproduct_subsets,
+        )?,
+    };
 
     if found.is_empty() {
         rejected.push(RejectedCandidate {
@@ -574,10 +651,7 @@ fn evaluate_complete_state(
         // simpler than adding Hash/Ord to `BalancedReaction` itself just
         // to use a set.
         let candidate_key = CanonicalReactionKey::from_reaction(&candidate_set.reaction);
-        if let Some(existing_index) = accepted
-            .iter()
-            .position(|a| CanonicalReactionKey::from_reaction(&a.reaction) == candidate_key)
-        {
+        if let Some(existing_index) = accepted_keys.iter().position(|k| *k == candidate_key) {
             if candidate_set.precursors < accepted[existing_index].precursors {
                 let superseded = std::mem::replace(&mut accepted[existing_index], candidate_set);
                 rejected.push(RejectedCandidate {
@@ -605,6 +679,7 @@ fn evaluate_complete_state(
             continue;
         }
         accepted.push(candidate_set);
+        accepted_keys.push(candidate_key);
     }
     Ok(balance_calls)
 }
@@ -710,13 +785,17 @@ fn search_precursor_sets_core(
     tie_break_mode: &TieBreakMode<'_>,
     gold_indices: Option<&[usize]>,
 ) -> Result<CoreOutcome> {
-    let target_elements: BTreeSet<Element> = target.elements().collect();
     let byproducts = balance::curated_byproducts()?;
-    let byproduct_elements: BTreeSet<Element> =
-        byproducts.iter().flat_map(Composition::elements).collect();
-    let byproduct_subsets = power_set(&byproducts);
+    let byproduct_subsets = power_set(&(0..byproducts.len()).collect::<Vec<_>>());
+    let masks = ElementMasks::new(
+        candidates,
+        target,
+        &byproducts,
+        &constraints.forbidden_elements,
+    );
 
     let mut accepted: Vec<AcceptedPrecursorSet> = Vec::new();
+    let mut accepted_keys = Vec::new();
     let mut rejected = Vec::new();
     let mut frontier: BinaryHeap<SearchState> = BinaryHeap::new();
     let mut children_generated = 0usize;
@@ -725,12 +804,11 @@ fn search_precursor_sets_core(
     for next in 0..candidates.len() {
         if let Some(state) = try_extend_state(
             &[],
-            target_elements.len(),
+            0,
+            masks.target.count_ones() as usize,
             next,
             candidates,
-            &target_elements,
-            &byproduct_elements,
-            &constraints.forbidden_elements,
+            &masks,
             tie_break_mode,
             &mut rejected,
         ) {
@@ -759,20 +837,22 @@ fn search_precursor_sets_core(
             gold_pop_index = Some(considered);
         }
 
-        if state.missing.is_empty() {
+        if state.missing == 0 {
             complete_states_evaluated += 1;
             balance_calls += evaluate_complete_state(
                 &state.chosen,
                 candidates,
                 target,
+                &byproducts,
                 &byproduct_subsets,
                 &mut accepted,
+                &mut accepted_keys,
                 &mut rejected,
             )?;
         }
 
         if state.chosen.len() >= budget.max_precursors_per_plan {
-            if !state.missing.is_empty() {
+            if state.missing != 0 {
                 rejected.push(RejectedCandidate {
                     precursors: state
                         .chosen
@@ -784,7 +864,7 @@ fn search_precursor_sets_core(
                         "reached the {}-precursor limit (SearchBudget::max_precursors_per_plan) \
                         while still missing target element(s): {}",
                         budget.max_precursors_per_plan,
-                        join_symbols(&state.missing.iter().copied().collect::<Vec<_>>())
+                        join_symbols(&masks.elements(state.missing))
                     ),
                 });
             }
@@ -795,12 +875,11 @@ fn search_precursor_sets_core(
         for next in start..candidates.len() {
             if let Some(child) = try_extend_state(
                 &state.chosen,
-                state.missing.len(),
+                state.elements,
+                state.missing.count_ones() as usize,
                 next,
                 candidates,
-                &target_elements,
-                &byproduct_elements,
-                &constraints.forbidden_elements,
+                &masks,
                 tie_break_mode,
                 &mut rejected,
             ) {
@@ -1846,6 +1925,42 @@ mod tests {
         assert_eq!(ids, sorted);
     }
 
+    proptest::proptest! {
+        /// The shared-elimination solver must return exactly what one
+        /// `balance()` call per byproduct subset returns, including the count.
+        #[test]
+        fn balance_with_byproducts_matches_one_balance_call_per_subset(
+            species in proptest::collection::vec(
+                proptest::collection::btree_map(0usize..5, 1u32..5, 1..4),
+                2..6,
+            ),
+            byproduct_target in proptest::option::of(0usize..6),
+        ) {
+            let symbols = ["Ba", "C", "H", "N", "O"];
+            let mut compositions: Vec<Composition> = species
+                .iter()
+                .map(|m| {
+                    Composition::new(
+                        m.iter().map(|(&i, &a)| (element(symbols[i]), f64::from(a))),
+                    )
+                    .unwrap()
+                })
+                .collect();
+            let byproducts = balance::curated_byproducts().unwrap();
+            let subsets = power_set(&(0..byproducts.len()).collect::<Vec<_>>());
+            let mut target = compositions.pop().unwrap();
+            if let Some(i) = byproduct_target {
+                target = byproducts[i].clone();
+            }
+
+            proptest::prop_assert_eq!(
+                balance::balance_with_byproducts(&compositions, &target, &byproducts, &subsets)
+                    .unwrap(),
+                balance_each_subset(&compositions, &target, &byproducts, &subsets).unwrap()
+            );
+        }
+    }
+
     /// Brute-force reference oracle for
     /// `search_matches_brute_force_enumeration_under_an_unlimited_budget`
     /// below -- deliberately independent of `search_precursor_sets`'s own
@@ -1867,12 +1982,13 @@ mod tests {
         let byproducts = balance::curated_byproducts().unwrap();
         let byproduct_elements: BTreeSet<Element> =
             byproducts.iter().flat_map(Composition::elements).collect();
-        let byproduct_subsets = power_set(&byproducts);
+        let byproduct_subsets = power_set(&(0..byproducts.len()).collect::<Vec<_>>());
 
         let (combos, _exhausted) =
             generate_combinations(candidates.len(), max_precursors_per_plan, usize::MAX);
 
         let mut accepted = Vec::new();
+        let mut accepted_keys = Vec::new();
         let mut rejected = Vec::new();
         for combo in &combos {
             let combo_elements: BTreeSet<Element> = combo
@@ -1898,8 +2014,10 @@ mod tests {
                 combo,
                 candidates,
                 target,
+                &byproducts,
                 &byproduct_subsets,
                 &mut accepted,
+                &mut accepted_keys,
                 &mut rejected,
             )
             .unwrap();
@@ -2003,7 +2121,8 @@ mod tests {
     fn state_with_key(tie_break_key: TieBreakKey) -> SearchState {
         SearchState {
             chosen: vec![0],
-            missing: BTreeSet::new(),
+            elements: 0,
+            missing: 0,
             priority: SearchPriority {
                 elements_missing: 0,
                 depth: 1,

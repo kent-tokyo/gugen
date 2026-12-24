@@ -122,48 +122,181 @@ pub fn balance(
     Ok(results)
 }
 
+/// Equivalent to calling [`balance`] with `products = [target] + subset` for
+/// each entry of `subsets` in order, stopping at the first one that yields a
+/// reaction actually producing `target` -- but reducing the shared
+/// reactant/target columns only once. Returns that subset's reactions (empty
+/// if none) and the number of subsets considered.
+///
+/// `subsets` holds indices into `byproducts`, must start with the empty
+/// subset, and must list every subset before any of its supersets.
+///
+/// Why this matches the per-subset [`balance`] calls:
+/// - reduced row echelon form is unique, so continuing the elimination from
+///   the reduced reactant/target columns gives the same basis vectors;
+/// - after those columns, every non-pivot row is zero in them, so their free
+///   columns yield the same vectors for every subset (checked once);
+/// - a byproduct with an element found in neither reactants nor target can
+///   only get a zero coefficient in a sign-valid vector, and a vector with a
+///   zero coefficient already appears for the subset without that byproduct,
+///   which was considered earlier -- so such subsets are skipped.
+pub(crate) fn balance_with_byproducts(
+    reactants: &[Composition],
+    target: &Composition,
+    byproducts: &[Composition],
+    subsets: &[Vec<usize>],
+) -> Result<(Vec<BalancedReaction>, usize)> {
+    if reactants.is_empty() {
+        return Err(GugenError::EmptyReaction);
+    }
+
+    let mut base_elements: BTreeSet<Element> = target.elements().collect();
+    for composition in reactants {
+        base_elements.extend(composition.elements());
+    }
+    let mut elements = base_elements.clone();
+    for composition in byproducts {
+        elements.extend(composition.elements());
+    }
+    let usable: Vec<bool> = byproducts
+        .iter()
+        .map(|c| c.elements().all(|e| base_elements.contains(&e)))
+        .collect();
+
+    // Columns: reactants, target, then every byproduct.
+    let prefix = reactants.len() + 1;
+    let mut matrix: Vec<Vec<Frac>> = Vec::with_capacity(elements.len());
+    for &element in &elements {
+        let amount = |c: &Composition| c.amount_frac_of(element).unwrap_or_else(Frac::zero);
+        let mut row: Vec<Frac> = reactants.iter().map(amount).collect();
+        row.push(amount(target).checked_neg()?);
+        for composition in byproducts {
+            row.push(amount(composition).checked_neg()?);
+        }
+        matrix.push(row);
+    }
+
+    let mut pivots = Vec::new();
+    for col in 0..prefix {
+        eliminate_column(&mut matrix, col, &mut pivots)?;
+    }
+
+    let produces_target =
+        |r: &BalancedReaction| r.products().iter().any(|s| &s.composition == target);
+
+    let mut found = Vec::new();
+    let mut work: Vec<Vec<Frac>> = Vec::new();
+    let mut work_pivots = Vec::new();
+    for (index, subset) in subsets.iter().enumerate() {
+        if subset.iter().any(|&i| !usable[i]) {
+            continue;
+        }
+
+        work.clone_from(&matrix);
+        work_pivots.clone_from(&pivots);
+        for &i in subset {
+            eliminate_column(&mut work, prefix + i, &mut work_pivots)?;
+        }
+
+        // The empty subset is where the shared reactant/target free columns
+        // are evaluated; later subsets only need their own byproduct columns.
+        let columns: Vec<usize> = if subset.is_empty() {
+            (0..prefix).collect()
+        } else {
+            subset.iter().map(|&i| prefix + i).collect()
+        };
+        for free_col in columns {
+            if work_pivots.contains(&free_col) {
+                continue;
+            }
+            // The free entry is +1, so a sign-valid vector needs every pivot
+            // entry (`-work[row][free_col]`) to be non-negative.
+            if work[..work_pivots.len()]
+                .iter()
+                .any(|row| row[free_col].numerator() > 0)
+            {
+                continue;
+            }
+            // Positions: reactants, target, then this subset's byproducts.
+            let column_of = |position: usize| {
+                if position < prefix {
+                    position
+                } else {
+                    prefix + subset[position - prefix]
+                }
+            };
+            let mut vector = Vec::with_capacity(prefix + subset.len());
+            for position in 0..prefix + subset.len() {
+                let col = column_of(position);
+                vector.push(if col == free_col {
+                    Frac::one()
+                } else if let Some(row) = work_pivots.iter().position(|&p| p == col) {
+                    work[row][free_col].checked_neg()?
+                } else {
+                    Frac::zero()
+                });
+            }
+            let mut products = Vec::with_capacity(1 + subset.len());
+            products.push(target.clone());
+            products.extend(subset.iter().map(|&i| byproducts[i].clone()));
+            if let Some(reaction) = vector_to_reaction(&vector, reactants, &products)?
+                && produces_target(&reaction)
+            {
+                found.push(reaction);
+            }
+        }
+
+        if !found.is_empty() {
+            return Ok((found, index + 1));
+        }
+    }
+
+    Ok((found, subsets.len()))
+}
+
 /// Gauss-Jordan elimination to reduced row echelon form, in place. Returns
 /// the pivot column index for each pivot row, in row order.
 fn row_reduce(matrix: &mut [Vec<Frac>]) -> Result<Vec<usize>> {
-    let rows = matrix.len();
     let cols = matrix.first().map_or(0, Vec::len);
     let mut pivots = Vec::new();
-    let mut pivot_row = 0;
-
     for col in 0..cols {
-        if pivot_row >= rows {
-            break;
-        }
-        let Some(sel) = (pivot_row..rows).find(|&r| !matrix[r][col].is_zero()) else {
-            continue;
-        };
-        matrix.swap(pivot_row, sel);
+        eliminate_column(matrix, col, &mut pivots)?;
+    }
+    Ok(pivots)
+}
 
-        let pivot_val = matrix[pivot_row][col];
+/// One Gauss-Jordan step on column `col`, given the pivots found so far
+/// (`pivots.len()` is the next pivot row). Does nothing if `col` has no
+/// non-zero entry at or below that row.
+fn eliminate_column(matrix: &mut [Vec<Frac>], col: usize, pivots: &mut Vec<usize>) -> Result<()> {
+    let pivot_row = pivots.len();
+    let Some(sel) = (pivot_row..matrix.len()).find(|&r| !matrix[r][col].is_zero()) else {
+        return Ok(());
+    };
+    matrix.swap(pivot_row, sel);
+
+    let pivot_val = matrix[pivot_row][col];
+    if pivot_val != Frac::one() {
         for cell in &mut matrix[pivot_row] {
             *cell = cell.checked_div(pivot_val)?;
         }
-
-        let pivot_row_snapshot = matrix[pivot_row].clone();
-        for (r, row) in matrix.iter_mut().enumerate() {
-            if r == pivot_row {
-                continue;
-            }
-            let factor = row[col];
-            if factor.is_zero() {
-                continue;
-            }
-            for (cell, &pivot_cell) in row.iter_mut().zip(&pivot_row_snapshot) {
-                let sub = factor.checked_mul(pivot_cell)?;
-                *cell = cell.checked_sub(sub)?;
-            }
-        }
-
-        pivots.push(col);
-        pivot_row += 1;
     }
 
-    Ok(pivots)
+    let (above, rest) = matrix.split_at_mut(pivot_row);
+    let (source, below) = rest.split_first_mut().expect("pivot_row < matrix.len()");
+    for row in above.iter_mut().chain(below) {
+        let factor = row[col];
+        if factor.is_zero() {
+            continue;
+        }
+        for (cell, &pivot_cell) in row.iter_mut().zip(source.iter()) {
+            let sub = factor.checked_mul(pivot_cell)?;
+            *cell = cell.checked_sub(sub)?;
+        }
+    }
+
+    pivots.push(col);
+    Ok(())
 }
 
 /// Converts one null-space basis vector into a `BalancedReaction`, or

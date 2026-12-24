@@ -28,6 +28,9 @@ impl Frac {
         } else {
             (num, den)
         };
+        if den == 1 {
+            return Ok(Self { num, den });
+        }
         let g = gcd(num.unsigned_abs(), den.unsigned_abs()).max(1) as i128;
         Ok(Self {
             num: num / g,
@@ -66,6 +69,12 @@ impl Frac {
     }
 
     pub(crate) fn checked_add(self, other: Self) -> Result<Self> {
+        if other.num == 0 {
+            return Ok(self);
+        }
+        if self.num == 0 {
+            return Ok(other);
+        }
         let num = self
             .num
             .checked_mul(other.den)
@@ -88,6 +97,9 @@ impl Frac {
     }
 
     pub(crate) fn checked_mul(self, other: Self) -> Result<Self> {
+        if self.num == 0 || other.num == 0 {
+            return Ok(Self::zero());
+        }
         let num = self
             .num
             .checked_mul(other.num)
@@ -192,7 +204,23 @@ impl serde::Serialize for Frac {
 // vector to lowest terms using the same exact-integer GCD, rather than
 // duplicating it.
 pub(crate) fn gcd(a: u128, b: u128) -> u128 {
-    if b == 0 { a } else { gcd(b, a % b) }
+    // 128-bit division is a slow library call; almost every value the
+    // balance solver sees fits in 64 bits.
+    match (u64::try_from(a), u64::try_from(b)) {
+        (Ok(mut a), Ok(mut b)) => {
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            u128::from(a)
+        }
+        _ => {
+            if b == 0 {
+                a
+            } else {
+                gcd(b, a % b)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
