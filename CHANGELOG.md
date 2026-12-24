@@ -4,6 +4,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Faster precursor search, with identical results: the byproduct subsets for
+  one precursor set now share a single exact-rational elimination, element-set
+  checks use bit masks, and duplicate detection no longer rebuilds keys.
+
 ## [0.8.2] - 2026-12-11
 
 **Note for crates.io users:** `0.8.1` was tagged in git but never published
