@@ -423,14 +423,7 @@ fn field_status<T: Clone + PartialEq>(candidates: Vec<(String, T)>) -> CrossDoiF
 mod tests {
     use super::*;
     use crate::process::{DurationRange, TemperatureRange};
-
-    fn element(symbol: &str) -> crate::composition::Element {
-        crate::composition::Element::new(symbol).unwrap()
-    }
-
-    fn composition(pairs: &[(&str, f64)]) -> Composition {
-        Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-    }
+    use crate::test_support::composition;
 
     type Conditions = (
         Option<TemperatureRange>,

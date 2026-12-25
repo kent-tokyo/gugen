@@ -10,17 +10,9 @@ use super::model::{
     CommercialPrecursorOffer, CommercialSourceType, CurrencyCode, Money, OfferProvenance,
     PackageMass, PurityFraction,
 };
-use crate::composition::{Composition, Element};
 use crate::precursor::PrecursorId;
+pub(crate) use crate::test_support::{composition, element};
 use std::collections::BTreeSet;
-
-pub(crate) fn element(symbol: &str) -> Element {
-    Element::new(symbol).unwrap()
-}
-
-pub(crate) fn composition(pairs: &[(&str, f64)]) -> Composition {
-    Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-}
 
 pub(crate) fn offer(id: &str, formula: &str) -> CommercialPrecursorOffer {
     CommercialPrecursorOffer {

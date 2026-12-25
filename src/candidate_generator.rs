@@ -346,14 +346,7 @@ impl PrecursorCatalog for CandidateGeneratorEnsemble {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn element(symbol: &str) -> Element {
-        Element::new(symbol).unwrap()
-    }
-
-    fn composition(pairs: &[(&str, f64)]) -> Composition {
-        Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-    }
+    use crate::test_support::composition;
 
     fn candidate(id: &str, pairs: &[(&str, f64)]) -> PrecursorCandidate {
         PrecursorCandidate {

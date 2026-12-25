@@ -726,14 +726,7 @@ pub struct ThermodynamicSelectivityAssessment {
 mod tests {
     use super::*;
     use crate::reaction::ReactionSpecies;
-
-    fn element(symbol: &str) -> Element {
-        Element::new(symbol).unwrap()
-    }
-
-    fn composition(pairs: &[(&str, f64)]) -> Composition {
-        Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-    }
+    use crate::test_support::composition;
 
     fn species(composition: Composition, coefficient: u64) -> ReactionSpecies {
         ReactionSpecies::new(composition, coefficient).unwrap()

@@ -416,14 +416,7 @@ fn gcd(a: u128, b: u128) -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn element(symbol: &str) -> Element {
-        Element::new(symbol).unwrap()
-    }
-
-    fn composition(pairs: &[(&str, f64)]) -> Composition {
-        Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-    }
+    use crate::test_support::{composition, element};
 
     /// AGENTS.md §21.1: "単純な1対1反応" (simple 1:1 reaction).
     #[test]

@@ -157,17 +157,10 @@ impl ThermodynamicProvider for MaterialsProjectSnapshotProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::composition::Element;
+
     use crate::error::GugenError;
     use crate::reaction::ReactionSpecies;
-
-    fn element(symbol: &str) -> Element {
-        Element::new(symbol).unwrap()
-    }
-
-    fn composition(pairs: &[(&str, f64)]) -> Composition {
-        Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-    }
+    use crate::test_support::composition;
 
     fn species(pairs: &[(&str, f64)], coefficient: u64) -> ReactionSpecies {
         ReactionSpecies::new(composition(pairs), coefficient).unwrap()
