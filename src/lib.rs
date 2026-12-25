@@ -186,6 +186,8 @@ mod score;
 mod similarity;
 mod structure_fingerprint;
 mod target;
+#[cfg(test)]
+mod test_support;
 mod thermodynamics;
 #[cfg(feature = "experimental_grammar")]
 mod transformation_grammar;

@@ -329,6 +329,49 @@ fn weigh_step(accepted: &AcceptedPrecursorSet) -> (PlannedStep, Option<PlanningW
     (step, warning)
 }
 
+/// A firing step with every condition left unresolved (AGENTS.md §4.1).
+fn unresolved_heat_step(purpose: HeatingPurpose) -> PlannedStep {
+    PlannedStep {
+        requirement: StepRequirement::Required,
+        step: ProcessStep::Heat {
+            purpose,
+            temperature: None,
+            duration: None,
+            atmosphere: None,
+            ramp: None,
+        },
+    }
+}
+
+fn optional_forming_step() -> PlannedStep {
+    PlannedStep {
+        requirement: StepRequirement::Optional,
+        step: ProcessStep::Form {
+            method: FormingMethod::UniaxialPressing,
+            pressure: None,
+        },
+    }
+}
+
+fn furnace_cooling_step() -> PlannedStep {
+    PlannedStep {
+        requirement: StepRequirement::Required,
+        step: ProcessStep::Cool {
+            mode: CoolingMode::FurnaceCooling,
+        },
+    }
+}
+
+fn xrd_check_step() -> PlannedStep {
+    PlannedStep {
+        requirement: StepRequirement::Recommended,
+        step: ProcessStep::IntermediateCharacterization {
+            method: CharacterizationMethod::Xrd,
+            purpose: "verify target-phase formation".to_string(),
+        },
+    }
+}
+
 /// AGENTS.md §11's conventional solid-state route: weigh, mix, grind,
 /// optionally form, calcine (only if the balanced reaction shows a
 /// byproduct that needs decomposing off), sinter, cool, and characterize.
@@ -363,13 +406,7 @@ pub fn conventional_solid_state_template(
                 duration: None,
             },
         },
-        PlannedStep {
-            requirement: StepRequirement::Optional,
-            step: ProcessStep::Form {
-                method: FormingMethod::UniaxialPressing,
-                pressure: None,
-            },
-        },
+        optional_forming_step(),
     ];
 
     let mut evidence = vec![PlanningEvidence {
@@ -389,16 +426,7 @@ pub fn conventional_solid_state_template(
     }];
 
     if releases_byproduct {
-        steps.push(PlannedStep {
-            requirement: StepRequirement::Required,
-            step: ProcessStep::Heat {
-                purpose: HeatingPurpose::Calcination,
-                temperature: None,
-                duration: None,
-                atmosphere: None,
-                ramp: None,
-            },
-        });
+        steps.push(unresolved_heat_step(HeatingPurpose::Calcination));
         evidence.push(PlanningEvidence {
             kind: EvidenceKind::StoichiometricBalance,
             source_id: None,
@@ -436,29 +464,9 @@ pub fn conventional_solid_state_template(
         });
     }
 
-    steps.push(PlannedStep {
-        requirement: StepRequirement::Required,
-        step: ProcessStep::Heat {
-            purpose: HeatingPurpose::Sintering,
-            temperature: None,
-            duration: None,
-            atmosphere: None,
-            ramp: None,
-        },
-    });
-    steps.push(PlannedStep {
-        requirement: StepRequirement::Required,
-        step: ProcessStep::Cool {
-            mode: CoolingMode::FurnaceCooling,
-        },
-    });
-    steps.push(PlannedStep {
-        requirement: StepRequirement::Recommended,
-        step: ProcessStep::IntermediateCharacterization {
-            method: CharacterizationMethod::Xrd,
-            purpose: "verify target-phase formation".to_string(),
-        },
-    });
+    steps.push(unresolved_heat_step(HeatingPurpose::Sintering));
+    steps.push(furnace_cooling_step());
+    steps.push(xrd_check_step());
 
     warnings.push(PlanningWarning {
         message: "temperature, duration, ramp rate, and atmosphere are \
@@ -537,13 +545,7 @@ pub fn mechanochemical_template(
                 duration: None,
             },
         },
-        PlannedStep {
-            requirement: StepRequirement::Optional,
-            step: ProcessStep::Form {
-                method: FormingMethod::UniaxialPressing,
-                pressure: None,
-            },
-        },
+        optional_forming_step(),
     ];
 
     let mut evidence = vec![PlanningEvidence {
@@ -565,16 +567,7 @@ pub fn mechanochemical_template(
     }];
 
     if releases_byproduct {
-        steps.push(PlannedStep {
-            requirement: StepRequirement::Required,
-            step: ProcessStep::Heat {
-                purpose: HeatingPurpose::Annealing,
-                temperature: None,
-                duration: None,
-                atmosphere: None,
-                ramp: None,
-            },
-        });
+        steps.push(unresolved_heat_step(HeatingPurpose::Annealing));
         evidence.push(PlanningEvidence {
             kind: EvidenceKind::StoichiometricBalance,
             source_id: Some(SURYANARAYANA_2001.to_string()),
@@ -595,21 +588,10 @@ pub fn mechanochemical_template(
                     .to_string(),
             ],
         });
-        steps.push(PlannedStep {
-            requirement: StepRequirement::Required,
-            step: ProcessStep::Cool {
-                mode: CoolingMode::FurnaceCooling,
-            },
-        });
+        steps.push(furnace_cooling_step());
     }
 
-    steps.push(PlannedStep {
-        requirement: StepRequirement::Recommended,
-        step: ProcessStep::IntermediateCharacterization {
-            method: CharacterizationMethod::Xrd,
-            purpose: "verify target-phase formation".to_string(),
-        },
-    });
+    steps.push(xrd_check_step());
 
     warnings.push(PlanningWarning {
         message: "grinding duration, forming pressure, and (if present) heating \

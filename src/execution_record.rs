@@ -333,15 +333,8 @@ pub fn parse_execution_records(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::composition::Element;
 
-    fn element(symbol: &str) -> Element {
-        Element::new(symbol).unwrap()
-    }
-
-    fn composition(pairs: &[(&str, f64)]) -> Composition {
-        Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-    }
+    use crate::test_support::composition;
 
     #[cfg(feature = "serde")]
     fn sample_record() -> SynthesisExecutionRecord {

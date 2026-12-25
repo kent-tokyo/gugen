@@ -1,6 +1,6 @@
-#[cfg(feature = "commercial_catalog")]
-use crate::cli::CommercialOutputFormat;
 use crate::cli::{Cli, Command, NetworkLoadModeArg, OutputFormat};
+#[cfg(feature = "commercial_catalog")]
+use crate::cli::{CommercialOutputFormat, CommercialPlanArgs};
 use crate::render::{format_composition, render_plan_detail, render_report_markdown};
 #[cfg(feature = "commercial_catalog")]
 use crate::render::{render_commercial_report_csv, render_commercial_report_markdown};
@@ -8,8 +8,8 @@ use crate::render::{render_commercial_report_csv, render_commercial_report_markd
 use gugen::{
     CommercialCatalogColumnMap, CommercialCatalogLoadMode, CommercialCatalogLoadReport,
     CommercialPlanAssessment, CommercialPlanningConfig, CommercialPlanningRequest,
-    CommercialPrecursorCatalog, CommercialRankingPolicy, CurrencyCode, Money, PurityFraction,
-    SynthesisPlan, assess_commercial_plans_with_policy,
+    CommercialPrecursorCatalog, CurrencyCode, Money, PurityFraction, SynthesisPlan,
+    assess_commercial_plans_with_policy,
 };
 use gugen::{
     ComparativeEvaluationManifest, Composition, Element, InMemoryPrecursorCatalog, NetworkLoadMode,
@@ -83,41 +83,7 @@ pub(crate) fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             output,
         } => run_batch(&input, &catalog, output.as_deref()),
         #[cfg(feature = "commercial_catalog")]
-        Command::CommercialPlan {
-            target,
-            catalog,
-            commercial_catalog,
-            commercial_catalog_mode,
-            commercial_catalog_column_map,
-            plan_id,
-            target_mass_g,
-            min_purity,
-            max_lead_time_days,
-            max_total_cost,
-            currency,
-            allowed_manufacturers,
-            excluded_manufacturers,
-            ranking_policy,
-            output,
-            format,
-        } => run_commercial_plan(
-            &target,
-            &catalog,
-            &commercial_catalog,
-            commercial_catalog_mode.into(),
-            commercial_catalog_column_map.as_deref(),
-            plan_id.as_deref(),
-            target_mass_g,
-            min_purity,
-            max_lead_time_days,
-            max_total_cost,
-            currency.as_deref(),
-            &allowed_manufacturers,
-            &excluded_manufacturers,
-            ranking_policy.into(),
-            output.as_deref(),
-            format,
-        ),
+        Command::CommercialPlan(args) => run_commercial_plan(&args),
     }
 }
 
@@ -420,67 +386,42 @@ fn load_commercial_catalog(
 }
 
 #[cfg(feature = "commercial_catalog")]
-#[allow(clippy::too_many_arguments)]
 fn build_commercial_planning_request(
     target_composition: Composition,
-    target_mass_g: Option<f64>,
-    min_purity: Option<f64>,
-    max_lead_time_days: Option<u32>,
-    max_total_cost_minor_units: Option<u64>,
-    currency: Option<&str>,
-    allowed_manufacturers: &[String],
-    excluded_manufacturers: &[String],
+    args: &CommercialPlanArgs,
 ) -> Result<CommercialPlanningRequest, Box<dyn std::error::Error>> {
-    let max_total_cost = match (max_total_cost_minor_units, currency) {
+    let max_total_cost = match (args.max_total_cost, args.currency.as_deref()) {
         (None, None) => None,
         (Some(minor_units), Some(code)) => Some(Money::new(minor_units, CurrencyCode::new(code)?)),
         (Some(_), None) => return Err("--max-total-cost requires --currency".into()),
         (None, Some(_)) => return Err("--currency requires --max-total-cost".into()),
     };
-    let min_purity = min_purity.map(PurityFraction::new).transpose()?;
+    let min_purity = args.min_purity.map(PurityFraction::new).transpose()?;
 
     Ok(CommercialPlanningRequest {
-        target_composition: target_mass_g.map(|_| target_composition),
-        target_batch_mass_grams: target_mass_g,
-        allowed_manufacturers: if allowed_manufacturers.is_empty() {
+        target_composition: args.target_mass_g.map(|_| target_composition),
+        target_batch_mass_grams: args.target_mass_g,
+        allowed_manufacturers: if args.allowed_manufacturers.is_empty() {
             None
         } else {
-            Some(allowed_manufacturers.iter().cloned().collect())
+            Some(args.allowed_manufacturers.iter().cloned().collect())
         },
-        excluded_manufacturers: excluded_manufacturers.iter().cloned().collect(),
+        excluded_manufacturers: args.excluded_manufacturers.iter().cloned().collect(),
         min_purity,
-        max_lead_time_days,
+        max_lead_time_days: args.max_lead_time_days,
         max_total_cost,
         ..CommercialPlanningRequest::default()
     })
 }
 
 #[cfg(feature = "commercial_catalog")]
-#[allow(clippy::too_many_arguments)]
-fn run_commercial_plan(
-    target_path: &Path,
-    catalog_path: &Path,
-    commercial_catalog_path: &Path,
-    commercial_catalog_mode: CommercialCatalogLoadMode,
-    commercial_catalog_column_map: Option<&Path>,
-    plan_id: Option<&str>,
-    target_mass_g: Option<f64>,
-    min_purity: Option<f64>,
-    max_lead_time_days: Option<u32>,
-    max_total_cost_minor_units: Option<u64>,
-    currency: Option<&str>,
-    allowed_manufacturers: &[String],
-    excluded_manufacturers: &[String],
-    ranking_policy: CommercialRankingPolicy,
-    output: Option<&Path>,
-    format: CommercialOutputFormat,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let target = load_target(target_path)?;
-    let catalog = load_catalog(catalog_path)?;
+fn run_commercial_plan(args: &CommercialPlanArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let target = load_target(&args.target)?;
+    let catalog = load_catalog(&args.catalog)?;
     let planner = Planner::builder(catalog, PlanningConfig::default()).build();
     let report = planner.plan(&target, &now_rfc3339())?;
 
-    let plans: Vec<SynthesisPlan> = match plan_id {
+    let plans: Vec<SynthesisPlan> = match args.plan_id.as_deref() {
         Some(id) => {
             let plan = report
                 .plans
@@ -498,9 +439,9 @@ fn run_commercial_plan(
     };
 
     let (commercial_catalog, load_report) = load_commercial_catalog(
-        commercial_catalog_path,
-        commercial_catalog_mode,
-        commercial_catalog_column_map,
+        &args.commercial_catalog,
+        args.commercial_catalog_mode.into(),
+        args.commercial_catalog_column_map.as_deref(),
     )?;
     eprintln!(
         "commercial catalog: {} accepted, {} duplicate offer id(s) collapsed, {} rejected",
@@ -509,26 +450,17 @@ fn run_commercial_plan(
         load_report.rejected.len()
     );
 
-    let request = build_commercial_planning_request(
-        target.composition.clone(),
-        target_mass_g,
-        min_purity,
-        max_lead_time_days,
-        max_total_cost_minor_units,
-        currency,
-        allowed_manufacturers,
-        excluded_manufacturers,
-    )?;
+    let request = build_commercial_planning_request(target.composition.clone(), args)?;
 
     let assessments = assess_commercial_plans_with_policy(
         &plans,
         &commercial_catalog,
         &request,
         &CommercialPlanningConfig::default(),
-        ranking_policy,
+        args.ranking_policy.into(),
     )?;
 
-    let rendered = match format {
+    let rendered = match args.format {
         CommercialOutputFormat::Json => {
             let results: Vec<CommercialPlanResult> = plans
                 .iter()
@@ -545,7 +477,7 @@ fn run_commercial_plan(
         }
         CommercialOutputFormat::Csv => render_commercial_report_csv(&assessments)?,
     };
-    write_output(output, &rendered)
+    write_output(args.output.as_deref(), &rendered)
 }
 
 /// UTC RFC3339, second precision. The only wall-clock read in this crate
@@ -586,6 +518,10 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    #[cfg(feature = "commercial_catalog")]
+    use crate::cli::{CommercialCatalogModeArg, CommercialRankingPolicyArg};
+    #[cfg(feature = "commercial_catalog")]
+    use gugen::CommercialRankingPolicy;
     use gugen::{PlanningConstraints, PrecursorId, ProviderError};
     use std::path::PathBuf;
 
@@ -874,6 +810,33 @@ pub(crate) mod tests {
         assert_eq!(rendered.trim_end(), golden.trim_end());
     }
 
+    /// The CLI's own defaults for everything but the three input paths.
+    #[cfg(feature = "commercial_catalog")]
+    fn commercial_args(
+        target: &Path,
+        catalog: &Path,
+        commercial_catalog: &Path,
+    ) -> CommercialPlanArgs {
+        CommercialPlanArgs {
+            target: target.to_path_buf(),
+            catalog: catalog.to_path_buf(),
+            commercial_catalog: commercial_catalog.to_path_buf(),
+            commercial_catalog_mode: CommercialCatalogModeArg::Lenient,
+            commercial_catalog_column_map: None,
+            plan_id: None,
+            target_mass_g: None,
+            min_purity: None,
+            max_lead_time_days: None,
+            max_total_cost: None,
+            currency: None,
+            allowed_manufacturers: Vec::new(),
+            excluded_manufacturers: Vec::new(),
+            ranking_policy: CommercialRankingPolicyArg::Balanced,
+            output: None,
+            format: CommercialOutputFormat::Json,
+        }
+    }
+
     #[cfg(feature = "commercial_catalog")]
     #[test]
     fn commercial_plan_json_output_is_a_non_empty_array() {
@@ -885,24 +848,10 @@ pub(crate) mod tests {
         );
         let output_path = std::env::temp_dir().join("gugen_cli_test_commercial_plan_output.json");
 
-        run_commercial_plan(
-            &target_path,
-            &catalog_path,
-            &commercial_catalog_path,
-            CommercialCatalogLoadMode::Lenient,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            CommercialRankingPolicy::Balanced,
-            Some(&output_path),
-            CommercialOutputFormat::Json,
-        )
+        run_commercial_plan(&CommercialPlanArgs {
+            output: Some(output_path.clone()),
+            ..commercial_args(&target_path, &catalog_path, &commercial_catalog_path)
+        })
         .unwrap();
 
         let text = std::fs::read_to_string(&output_path).unwrap();
@@ -928,24 +877,10 @@ pub(crate) mod tests {
         let output_path =
             std::env::temp_dir().join("gugen_cli_test_commercial_plan_json_catalog_output.json");
 
-        run_commercial_plan(
-            &target_path,
-            &catalog_path,
-            &commercial_catalog_path,
-            CommercialCatalogLoadMode::Lenient,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            CommercialRankingPolicy::Balanced,
-            Some(&output_path),
-            CommercialOutputFormat::Json,
-        )
+        run_commercial_plan(&CommercialPlanArgs {
+            output: Some(output_path.clone()),
+            ..commercial_args(&target_path, &catalog_path, &commercial_catalog_path)
+        })
         .unwrap();
 
         let text = std::fs::read_to_string(&output_path).unwrap();
@@ -982,24 +917,11 @@ pub(crate) mod tests {
         let output_path =
             std::env::temp_dir().join("gugen_cli_test_commercial_plan_column_mapped_output.json");
 
-        run_commercial_plan(
-            &target_path,
-            &catalog_path,
-            &commercial_catalog_path,
-            CommercialCatalogLoadMode::Lenient,
-            Some(&map_path),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            CommercialRankingPolicy::Balanced,
-            Some(&output_path),
-            CommercialOutputFormat::Json,
-        )
+        run_commercial_plan(&CommercialPlanArgs {
+            commercial_catalog_column_map: Some(map_path.clone()),
+            output: Some(output_path.clone()),
+            ..commercial_args(&target_path, &catalog_path, &commercial_catalog_path)
+        })
         .unwrap();
 
         let text = std::fs::read_to_string(&output_path).unwrap();
@@ -1022,24 +944,11 @@ pub(crate) mod tests {
         let output_path =
             std::env::temp_dir().join("gugen_cli_test_commercial_plan_markdown_output.md");
 
-        run_commercial_plan(
-            &target_path,
-            &catalog_path,
-            &commercial_catalog_path,
-            CommercialCatalogLoadMode::Lenient,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            CommercialRankingPolicy::Balanced,
-            Some(&output_path),
-            CommercialOutputFormat::Markdown,
-        )
+        run_commercial_plan(&CommercialPlanArgs {
+            output: Some(output_path.clone()),
+            format: CommercialOutputFormat::Markdown,
+            ..commercial_args(&target_path, &catalog_path, &commercial_catalog_path)
+        })
         .unwrap();
 
         let text = std::fs::read_to_string(&output_path).unwrap();
@@ -1059,24 +968,11 @@ pub(crate) mod tests {
         );
         let output_path = std::env::temp_dir().join("gugen_cli_test_commercial_plan_output.csv");
 
-        run_commercial_plan(
-            &target_path,
-            &catalog_path,
-            &commercial_catalog_path,
-            CommercialCatalogLoadMode::Lenient,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            CommercialRankingPolicy::Balanced,
-            Some(&output_path),
-            CommercialOutputFormat::Csv,
-        )
+        run_commercial_plan(&CommercialPlanArgs {
+            output: Some(output_path.clone()),
+            format: CommercialOutputFormat::Csv,
+            ..commercial_args(&target_path, &catalog_path, &commercial_catalog_path)
+        })
         .unwrap();
 
         let text = std::fs::read_to_string(&output_path).unwrap();
@@ -1117,48 +1013,21 @@ pub(crate) mod tests {
 
         let output_path =
             std::env::temp_dir().join("gugen_cli_test_commercial_plan_id_output.json");
-        run_commercial_plan(
-            &target_path,
-            &catalog_path,
-            &commercial_catalog_path,
-            CommercialCatalogLoadMode::Lenient,
-            None,
-            Some(&plan_id),
-            None,
-            None,
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            CommercialRankingPolicy::Balanced,
-            Some(&output_path),
-            CommercialOutputFormat::Json,
-        )
+        run_commercial_plan(&CommercialPlanArgs {
+            plan_id: Some(plan_id.to_string()),
+            output: Some(output_path.clone()),
+            ..commercial_args(&target_path, &catalog_path, &commercial_catalog_path)
+        })
         .unwrap();
         let value: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&output_path).unwrap()).unwrap();
         assert_eq!(value.as_array().unwrap().len(), 1);
 
         assert!(
-            run_commercial_plan(
-                &target_path,
-                &catalog_path,
-                &commercial_catalog_path,
-                CommercialCatalogLoadMode::Lenient,
-                None,
-                Some("plan-does-not-exist"),
-                None,
-                None,
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                CommercialRankingPolicy::Balanced,
-                None,
-                CommercialOutputFormat::Json,
-            )
+            run_commercial_plan(&CommercialPlanArgs {
+                plan_id: Some("plan-does-not-exist".to_string()),
+                ..commercial_args(&target_path, &catalog_path, &commercial_catalog_path)
+            })
             .is_err()
         );
     }
@@ -1236,49 +1105,19 @@ pub(crate) mod tests {
     #[test]
     fn build_commercial_planning_request_requires_cost_and_currency_together() {
         let comp = composition(&[("Ba", 1.0), ("Ti", 1.0), ("O", 3.0)]);
+        let build = |max_total_cost, currency: Option<&str>| {
+            let unused = Path::new("unused");
+            let args = CommercialPlanArgs {
+                max_total_cost,
+                currency: currency.map(str::to_string),
+                ..commercial_args(unused, unused, unused)
+            };
+            build_commercial_planning_request(comp.clone(), &args)
+        };
 
-        assert!(
-            build_commercial_planning_request(
-                comp.clone(),
-                None,
-                None,
-                None,
-                Some(1000),
-                None,
-                &[],
-                &[]
-            )
-            .is_err()
-        );
-        assert!(
-            build_commercial_planning_request(
-                comp.clone(),
-                None,
-                None,
-                None,
-                None,
-                Some("USD"),
-                &[],
-                &[]
-            )
-            .is_err()
-        );
-        assert!(
-            build_commercial_planning_request(comp.clone(), None, None, None, None, None, &[], &[])
-                .is_ok()
-        );
-        assert!(
-            build_commercial_planning_request(
-                comp,
-                None,
-                None,
-                None,
-                Some(1000),
-                Some("USD"),
-                &[],
-                &[]
-            )
-            .is_ok()
-        );
+        assert!(build(Some(1000), None).is_err());
+        assert!(build(None, Some("USD")).is_err());
+        assert!(build(None, None).is_ok());
+        assert!(build(Some(1000), Some("USD")).is_ok());
     }
 }

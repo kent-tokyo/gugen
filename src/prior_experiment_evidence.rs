@@ -121,18 +121,11 @@ impl PriorExperimentEvidenceProvider for InMemoryExecutionRecordProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::composition::Element;
+
     use crate::execution_record::EXECUTION_RECORD_SCHEMA_VERSION;
     use crate::execution_record::{ExecutionCharacterization, ExecutionProvenance, PlanIdentity};
     use crate::report::PlanId;
-
-    fn element(symbol: &str) -> Element {
-        Element::new(symbol).unwrap()
-    }
-
-    fn composition(pairs: &[(&str, f64)]) -> Composition {
-        Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-    }
+    use crate::test_support::composition;
 
     fn record(
         plan_id: &str,

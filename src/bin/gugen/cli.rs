@@ -75,55 +75,59 @@ pub(crate) enum Command {
     /// post-planning stage that never affects score, confidence, the
     /// reaction, or process steps (docs/commercial_precursor_catalog.md).
     #[cfg(feature = "commercial_catalog")]
-    CommercialPlan {
-        /// Path to a `TargetSpecification` JSON file.
-        target: PathBuf,
-        /// Path to a precursor catalog JSON file (a JSON array of
-        /// `PrecursorCandidate`) -- unchanged meaning from `plan`/`batch`.
-        #[arg(long)]
-        catalog: PathBuf,
-        /// Path to a commercial-offers catalog; CSV or JSON, by file extension.
-        #[arg(long = "commercial-catalog")]
-        commercial_catalog: PathBuf,
-        #[arg(
-            long = "commercial-catalog-mode",
-            value_enum,
-            default_value = "lenient"
-        )]
-        commercial_catalog_mode: CommercialCatalogModeArg,
-        /// Path to a JSON file mapping gugen's canonical CSV column names to
-        /// this file's actual header names, e.g. `{"formula": "Chemical
-        /// Formula", "manufacturer": "Supplier"}`. Only applicable when
-        /// `--commercial-catalog` is a `.csv` file; only columns that
-        /// differ need an entry.
-        #[arg(long = "commercial-catalog-column-map")]
-        commercial_catalog_column_map: Option<PathBuf>,
-        /// Narrow to one plan by id (an id from a prior `gugen plan` run --
-        /// plan ids are stable across runs). Default: assess every plan.
-        #[arg(long = "plan-id")]
-        plan_id: Option<String>,
-        #[arg(long = "target-mass-g")]
-        target_mass_g: Option<f64>,
-        #[arg(long = "min-purity")]
-        min_purity: Option<f64>,
-        #[arg(long = "max-lead-time-days")]
-        max_lead_time_days: Option<u32>,
-        /// Integer minor units (e.g. cents); requires --currency.
-        #[arg(long = "max-total-cost")]
-        max_total_cost: Option<u64>,
-        #[arg(long)]
-        currency: Option<String>,
-        #[arg(long = "allowed-manufacturer")]
-        allowed_manufacturers: Vec<String>,
-        #[arg(long = "excluded-manufacturer")]
-        excluded_manufacturers: Vec<String>,
-        #[arg(long = "ranking-policy", value_enum, default_value = "balanced")]
-        ranking_policy: CommercialRankingPolicyArg,
-        #[arg(long)]
-        output: Option<PathBuf>,
-        #[arg(long, value_enum, default_value = "json")]
-        format: CommercialOutputFormat,
-    },
+    CommercialPlan(CommercialPlanArgs),
+}
+
+#[cfg(feature = "commercial_catalog")]
+#[derive(clap::Args)]
+pub(crate) struct CommercialPlanArgs {
+    /// Path to a `TargetSpecification` JSON file.
+    pub(crate) target: PathBuf,
+    /// Path to a precursor catalog JSON file (a JSON array of
+    /// `PrecursorCandidate`) -- unchanged meaning from `plan`/`batch`.
+    #[arg(long)]
+    pub(crate) catalog: PathBuf,
+    /// Path to a commercial-offers catalog; CSV or JSON, by file extension.
+    #[arg(long = "commercial-catalog")]
+    pub(crate) commercial_catalog: PathBuf,
+    #[arg(
+        long = "commercial-catalog-mode",
+        value_enum,
+        default_value = "lenient"
+    )]
+    pub(crate) commercial_catalog_mode: CommercialCatalogModeArg,
+    /// Path to a JSON file mapping gugen's canonical CSV column names to
+    /// this file's actual header names, e.g. `{"formula": "Chemical
+    /// Formula", "manufacturer": "Supplier"}`. Only applicable when
+    /// `--commercial-catalog` is a `.csv` file; only columns that
+    /// differ need an entry.
+    #[arg(long = "commercial-catalog-column-map")]
+    pub(crate) commercial_catalog_column_map: Option<PathBuf>,
+    /// Narrow to one plan by id (an id from a prior `gugen plan` run --
+    /// plan ids are stable across runs). Default: assess every plan.
+    #[arg(long = "plan-id")]
+    pub(crate) plan_id: Option<String>,
+    #[arg(long = "target-mass-g")]
+    pub(crate) target_mass_g: Option<f64>,
+    #[arg(long = "min-purity")]
+    pub(crate) min_purity: Option<f64>,
+    #[arg(long = "max-lead-time-days")]
+    pub(crate) max_lead_time_days: Option<u32>,
+    /// Integer minor units (e.g. cents); requires --currency.
+    #[arg(long = "max-total-cost")]
+    pub(crate) max_total_cost: Option<u64>,
+    #[arg(long)]
+    pub(crate) currency: Option<String>,
+    #[arg(long = "allowed-manufacturer")]
+    pub(crate) allowed_manufacturers: Vec<String>,
+    #[arg(long = "excluded-manufacturer")]
+    pub(crate) excluded_manufacturers: Vec<String>,
+    #[arg(long = "ranking-policy", value_enum, default_value = "balanced")]
+    pub(crate) ranking_policy: CommercialRankingPolicyArg,
+    #[arg(long)]
+    pub(crate) output: Option<PathBuf>,
+    #[arg(long, value_enum, default_value = "json")]
+    pub(crate) format: CommercialOutputFormat,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

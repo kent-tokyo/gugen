@@ -194,64 +194,69 @@ impl LiteratureObservationCorpus {
     }
 }
 
-fn cross_doi_comparisons(
-    observations: &[CorpusHeatingObservation],
-) -> Vec<RouteObservationAssessment> {
-    let mut record_operation_indices: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+fn route_key_of(obs: &CorpusHeatingObservation) -> RouteKey {
+    (obs.target.clone(), obs.precursors.clone(), obs.route_family)
+}
+
+/// How many distinct operations each `corpus_record_index` reports.
+fn record_operation_counts(observations: &[CorpusHeatingObservation]) -> BTreeMap<usize, usize> {
+    let mut indices: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for obs in observations {
-        record_operation_indices
+        indices
             .entry(obs.corpus_record_index)
             .or_default()
             .insert(obs.operation_index);
     }
-    let record_operation_count: BTreeMap<usize, usize> = record_operation_indices
+    indices
         .iter()
         .map(|(record, indices)| (*record, indices.len()))
-        .collect();
+        .collect()
+}
 
-    let doi_observations: Vec<&CorpusHeatingObservation> =
-        observations.iter().filter(|o| o.doi.is_some()).collect();
+/// Route -> DOI -> that DOI's canonical `(corpus_record_index, operation_count)`.
+type DoiShapes = BTreeMap<RouteKey, BTreeMap<String, (usize, usize)>>;
 
-    // Every distinct heating_operation_count reported for a route, one
-    // vote per *independent DOI* -- independent of whether any given
-    // shape ends up with enough replication for a listed step group.
-    // Each DOI is canonicalized to its lowest-corpus_record_index shape
-    // first (same tie-break as the step-group buckets below), so a
-    // single DOI covering two records with different shapes for the
-    // same route contributes exactly one shape here, not two -- that is
-    // a within-paper artifact, not independent DOIs disagreeing, and
-    // must never be able to set `has_multiple_operation_shapes` on its
-    // own.
-    let mut route_doi_shape: BTreeMap<RouteKey, BTreeMap<String, (usize, usize)>> = BTreeMap::new();
-    for obs in &doi_observations {
-        let route_key: RouteKey = (obs.target.clone(), obs.precursors.clone(), obs.route_family);
-        let doi = obs.doi.clone().expect("filtered to Some above");
+/// Every distinct heating_operation_count reported for a route, one
+/// vote per *independent DOI* -- independent of whether any given
+/// shape ends up with enough replication for a listed step group.
+/// Each DOI is canonicalized to its lowest-corpus_record_index shape
+/// first (same tie-break as the step-group buckets below), so a
+/// single DOI covering two records with different shapes for the
+/// same route contributes exactly one shape here, not two -- that is
+/// a within-paper artifact, not independent DOIs disagreeing, and
+/// must never be able to set `has_multiple_operation_shapes` on its
+/// own.
+fn canonical_doi_shapes(
+    doi_observations: &[(&String, &CorpusHeatingObservation)],
+    record_operation_count: &BTreeMap<usize, usize>,
+) -> DoiShapes {
+    let mut shapes = DoiShapes::new();
+    for &(doi, obs) in doi_observations {
         let count = record_operation_count[&obs.corpus_record_index];
-        let dois = route_doi_shape.entry(route_key).or_default();
-        match dois.get(&doi) {
+        let dois = shapes.entry(route_key_of(obs)).or_default();
+        match dois.get(doi) {
             Some(&(existing_record, _)) if existing_record <= obs.corpus_record_index => {}
             _ => {
-                dois.insert(doi, (obs.corpus_record_index, count));
+                dois.insert(doi.clone(), (obs.corpus_record_index, count));
             }
         }
     }
-    let route_operation_shapes: BTreeMap<RouteKey, BTreeSet<usize>> = route_doi_shape
-        .iter()
-        .map(|(route_key, dois)| {
-            let counts: BTreeSet<usize> = dois.values().map(|&(_, count)| count).collect();
-            (route_key.clone(), counts)
-        })
-        .collect();
+    shapes
+}
 
-    // StepAlignmentKey -> doi -> canonical observation (lowest
-    // corpus_record_index wins, order-independently: each insertion only
-    // replaces the current holder if strictly better, so the converged
-    // result never depends on processing order).
-    let mut buckets: BTreeMap<StepAlignmentKey, BTreeMap<String, &CorpusHeatingObservation>> =
-        BTreeMap::new();
-    for obs in &doi_observations {
-        let route_key: RouteKey = (obs.target.clone(), obs.precursors.clone(), obs.route_family);
-        let doi = obs.doi.clone().expect("filtered to Some above");
+type Buckets<'a> = BTreeMap<StepAlignmentKey, BTreeMap<String, &'a CorpusHeatingObservation>>;
+
+/// StepAlignmentKey -> doi -> canonical observation (lowest
+/// corpus_record_index wins, order-independently: each insertion only
+/// replaces the current holder if strictly better, so the converged
+/// result never depends on processing order).
+fn bucket_by_step<'a>(
+    doi_observations: &[(&String, &'a CorpusHeatingObservation)],
+    record_operation_count: &BTreeMap<usize, usize>,
+    route_doi_shape: &DoiShapes,
+) -> Buckets<'a> {
+    let mut buckets = Buckets::new();
+    for &(doi, obs) in doi_observations {
         // Only this DOI's own canonical (lowest-corpus_record_index) shape
         // for this route ever reaches the buckets below -- the same
         // canonicalization `route_doi_shape` above already applied. Without
@@ -259,7 +264,7 @@ fn cross_doi_comparisons(
         // populate more than one shape's buckets here, contradicting
         // `has_multiple_operation_shapes`/`observed_operation_counts`
         // above, which only ever count that DOI's single canonical shape.
-        let (canonical_record, _) = route_doi_shape[&route_key][&doi];
+        let (canonical_record, _) = route_doi_shape[&route_key_of(obs)][doi];
         if obs.corpus_record_index != canonical_record {
             continue;
         }
@@ -271,53 +276,81 @@ fn cross_doi_comparisons(
             operation_index: obs.operation_index,
         };
         let bucket = buckets.entry(key).or_default();
-        let replace = match bucket.get(&doi) {
+        let replace = match bucket.get(doi) {
             Some(existing) => obs.corpus_record_index < existing.corpus_record_index,
             None => true,
         };
         if replace {
-            bucket.insert(doi, obs);
+            bucket.insert(doi.clone(), obs);
         }
     }
+    buckets
+}
+
+/// Field-by-field agreement across one step group's DOIs (already in DOI order).
+fn assess_step_group(
+    key: &StepAlignmentKey,
+    doi_map: BTreeMap<String, &CorpusHeatingObservation>,
+) -> StepGroupAssessment {
+    let candidates: Vec<(String, &CorpusHeatingObservation)> = doi_map.into_iter().collect();
+    let source_dois: Vec<String> = candidates.iter().map(|(doi, _)| doi.clone()).collect();
+
+    let temperature = field_status(
+        candidates
+            .iter()
+            .filter_map(|(doi, obs)| obs.temperature.map(|t| (doi.clone(), t)))
+            .collect(),
+    );
+    let duration = field_status(
+        candidates
+            .iter()
+            .filter_map(|(doi, obs)| obs.duration.map(|d| (doi.clone(), d)))
+            .collect(),
+    );
+    // Only the six structured Atmosphere variants contribute -- a
+    // Controlled { description } free-text value is never a safe
+    // agreement/conflict signal against another independently-
+    // written free-text description, see the module doc comment.
+    let atmosphere = field_status(
+        candidates
+            .iter()
+            .filter_map(|(doi, obs)| match &obs.atmosphere {
+                Some(a) if !matches!(a, Atmosphere::Controlled { .. }) => {
+                    Some((doi.clone(), a.clone()))
+                }
+                _ => None,
+            })
+            .collect(),
+    );
+
+    StepGroupAssessment {
+        key: StepGroupKey {
+            heating_operation_count: key.heating_operation_count,
+            operation_index: key.operation_index,
+        },
+        source_dois,
+        temperature,
+        duration,
+        atmosphere,
+    }
+}
+
+fn cross_doi_comparisons(
+    observations: &[CorpusHeatingObservation],
+) -> Vec<RouteObservationAssessment> {
+    let record_operation_count = record_operation_counts(observations);
+    let doi_observations: Vec<(&String, &CorpusHeatingObservation)> = observations
+        .iter()
+        .filter_map(|o| o.doi.as_ref().map(|doi| (doi, o)))
+        .collect();
+    let route_doi_shape = canonical_doi_shapes(&doi_observations, &record_operation_count);
+    let buckets = bucket_by_step(&doi_observations, &record_operation_count, &route_doi_shape);
 
     let mut per_route: BTreeMap<RouteKey, Vec<StepGroupAssessment>> = BTreeMap::new();
     for (key, doi_map) in buckets {
         if doi_map.len() < 2 {
             continue;
         }
-        let mut candidates: Vec<(String, &CorpusHeatingObservation)> =
-            doi_map.into_iter().collect();
-        candidates.sort_by(|a, b| a.0.cmp(&b.0));
-        let source_dois: Vec<String> = candidates.iter().map(|(doi, _)| doi.clone()).collect();
-
-        let temperature = field_status(
-            candidates
-                .iter()
-                .filter_map(|(doi, obs)| obs.temperature.map(|t| (doi.clone(), t)))
-                .collect(),
-        );
-        let duration = field_status(
-            candidates
-                .iter()
-                .filter_map(|(doi, obs)| obs.duration.map(|d| (doi.clone(), d)))
-                .collect(),
-        );
-        // Only the six structured Atmosphere variants contribute -- a
-        // Controlled { description } free-text value is never a safe
-        // agreement/conflict signal against another independently-
-        // written free-text description, see the module doc comment.
-        let atmosphere = field_status(
-            candidates
-                .iter()
-                .filter_map(|(doi, obs)| match &obs.atmosphere {
-                    Some(a) if !matches!(a, Atmosphere::Controlled { .. }) => {
-                        Some((doi.clone(), a.clone()))
-                    }
-                    _ => None,
-                })
-                .collect(),
-        );
-
         let route_key: RouteKey = (
             key.target.clone(),
             key.precursor_set.clone(),
@@ -326,29 +359,23 @@ fn cross_doi_comparisons(
         per_route
             .entry(route_key)
             .or_default()
-            .push(StepGroupAssessment {
-                key: StepGroupKey {
-                    heating_operation_count: key.heating_operation_count,
-                    operation_index: key.operation_index,
-                },
-                source_dois,
-                temperature,
-                duration,
-                atmosphere,
-            });
+            .push(assess_step_group(&key, doi_map));
     }
 
     per_route
         .into_iter()
-        .map(|((target, precursors, route_family), step_groups)| {
-            let observed =
-                &route_operation_shapes[&(target.clone(), precursors.clone(), route_family)];
+        .map(|(route_key, step_groups)| {
+            let observed: BTreeSet<usize> = route_doi_shape[&route_key]
+                .values()
+                .map(|&(_, count)| count)
+                .collect();
+            let (target, precursors, route_family) = route_key;
             RouteObservationAssessment {
                 target,
                 precursors,
                 route_family,
                 has_multiple_operation_shapes: observed.len() >= 2,
-                observed_operation_counts: observed.iter().copied().collect(),
+                observed_operation_counts: observed.into_iter().collect(),
                 step_groups,
             }
         })
@@ -396,14 +423,7 @@ fn field_status<T: Clone + PartialEq>(candidates: Vec<(String, T)>) -> CrossDoiF
 mod tests {
     use super::*;
     use crate::process::{DurationRange, TemperatureRange};
-
-    fn element(symbol: &str) -> crate::composition::Element {
-        crate::composition::Element::new(symbol).unwrap()
-    }
-
-    fn composition(pairs: &[(&str, f64)]) -> Composition {
-        Composition::new(pairs.iter().map(|&(sym, amt)| (element(sym), amt))).unwrap()
-    }
+    use crate::test_support::composition;
 
     type Conditions = (
         Option<TemperatureRange>,

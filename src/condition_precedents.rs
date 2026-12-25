@@ -134,6 +134,47 @@ fn format_conflict_reason<T: std::fmt::Debug>(
     )
 }
 
+/// One `Heat` step's resolution state, shared by the four condition fields.
+struct StepFields<'a> {
+    step_index: usize,
+    matching: &'a [&'a ConditionPrecedent],
+    contributed: &'a mut BTreeMap<usize, Vec<&'static str>>,
+    conflicts: &'a mut Vec<ConditionConflict>,
+}
+
+impl StepFields<'_> {
+    /// Resolves one field, leaving an already-set `slot` untouched.
+    fn fill<T: PartialEq + Clone + std::fmt::Debug>(
+        &mut self,
+        slot: &mut Option<T>,
+        field: &'static str,
+        value_of: impl Fn(&ConditionPrecedent) -> Option<T>,
+    ) {
+        if slot.is_some() {
+            return;
+        }
+        let candidates = self
+            .matching
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| value_of(p).map(|v| (i, v, p.source_id.clone())));
+        match resolve_field(candidates) {
+            Some(FieldResolution::Resolved(value, idxs)) => {
+                *slot = Some(value);
+                for i in idxs {
+                    self.contributed.entry(i).or_default().push(field);
+                }
+            }
+            Some(FieldResolution::Conflict(values)) => self.conflicts.push(ConditionConflict {
+                step_index: self.step_index,
+                field,
+                reason: format_conflict_reason(field, &values),
+            }),
+            None => {}
+        }
+    }
+}
+
 /// Splices provider-supplied, cited condition data into `steps`'s `Heat`
 /// fields (Phase 10). Only ever fills an already-`None` slot -- never
 /// overwrites a field some other resolution source already set -- so this
@@ -184,99 +225,18 @@ pub(crate) fn apply_condition_precedents(
         // "one entry per (step, precedent), fields joined by /" shape.
         let mut contributed: BTreeMap<usize, Vec<&'static str>> = BTreeMap::new();
 
-        if temperature.is_none() {
-            let candidates = matching
-                .iter()
-                .enumerate()
-                .filter_map(|(i, p)| p.temperature.map(|t| (i, t, p.source_id.clone())));
-            match resolve_field(candidates) {
-                Some(FieldResolution::Resolved(value, idxs)) => {
-                    *temperature = Some(value);
-                    for i in idxs {
-                        contributed
-                            .entry(i)
-                            .or_default()
-                            .push(CONDITION_FIELD_TEMPERATURE);
-                    }
-                }
-                Some(FieldResolution::Conflict(values)) => conflicts.push(ConditionConflict {
-                    step_index,
-                    field: CONDITION_FIELD_TEMPERATURE,
-                    reason: format_conflict_reason(CONDITION_FIELD_TEMPERATURE, &values),
-                }),
-                None => {}
-            }
-        }
-        if duration.is_none() {
-            let candidates = matching
-                .iter()
-                .enumerate()
-                .filter_map(|(i, p)| p.duration.map(|d| (i, d, p.source_id.clone())));
-            match resolve_field(candidates) {
-                Some(FieldResolution::Resolved(value, idxs)) => {
-                    *duration = Some(value);
-                    for i in idxs {
-                        contributed
-                            .entry(i)
-                            .or_default()
-                            .push(CONDITION_FIELD_DURATION);
-                    }
-                }
-                Some(FieldResolution::Conflict(values)) => conflicts.push(ConditionConflict {
-                    step_index,
-                    field: CONDITION_FIELD_DURATION,
-                    reason: format_conflict_reason(CONDITION_FIELD_DURATION, &values),
-                }),
-                None => {}
-            }
-        }
-        if atmosphere.is_none() {
-            let candidates = matching.iter().enumerate().filter_map(|(i, p)| {
-                p.atmosphere
-                    .as_ref()
-                    .map(|a| (i, a.clone(), p.source_id.clone()))
-            });
-            match resolve_field(candidates) {
-                Some(FieldResolution::Resolved(value, idxs)) => {
-                    *atmosphere = Some(value);
-                    for i in idxs {
-                        contributed
-                            .entry(i)
-                            .or_default()
-                            .push(CONDITION_FIELD_ATMOSPHERE);
-                    }
-                }
-                Some(FieldResolution::Conflict(values)) => conflicts.push(ConditionConflict {
-                    step_index,
-                    field: CONDITION_FIELD_ATMOSPHERE,
-                    reason: format_conflict_reason(CONDITION_FIELD_ATMOSPHERE, &values),
-                }),
-                None => {}
-            }
-        }
-        if ramp.is_none() {
-            let candidates = matching
-                .iter()
-                .enumerate()
-                .filter_map(|(i, p)| p.ramp.map(|r| (i, r, p.source_id.clone())));
-            match resolve_field(candidates) {
-                Some(FieldResolution::Resolved(value, idxs)) => {
-                    *ramp = Some(value);
-                    for i in idxs {
-                        contributed
-                            .entry(i)
-                            .or_default()
-                            .push(CONDITION_FIELD_RAMP_RATE);
-                    }
-                }
-                Some(FieldResolution::Conflict(values)) => conflicts.push(ConditionConflict {
-                    step_index,
-                    field: CONDITION_FIELD_RAMP_RATE,
-                    reason: format_conflict_reason(CONDITION_FIELD_RAMP_RATE, &values),
-                }),
-                None => {}
-            }
-        }
+        let mut fields = StepFields {
+            step_index,
+            matching: &matching,
+            contributed: &mut contributed,
+            conflicts: &mut conflicts,
+        };
+        fields.fill(temperature, CONDITION_FIELD_TEMPERATURE, |p| p.temperature);
+        fields.fill(duration, CONDITION_FIELD_DURATION, |p| p.duration);
+        fields.fill(atmosphere, CONDITION_FIELD_ATMOSPHERE, |p| {
+            p.atmosphere.clone()
+        });
+        fields.fill(ramp, CONDITION_FIELD_RAMP_RATE, |p| p.ramp);
 
         // `contributed` is keyed by index into `matching`, which is
         // `precedents`' own filtered order -- so iterating it directly

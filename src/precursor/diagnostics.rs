@@ -4,9 +4,8 @@
 //! only the caller-selected tie-break policy and the gold-route trace used by
 //! offline experiments; it never changes the production search entry point.
 
-use super::{
-    AcceptedPrecursorSet, PrecursorCandidate, PrecursorId, TieBreakMode, search_precursor_sets_core,
-};
+use super::search::{TieBreakMode, search_precursor_sets_core};
+use super::{AcceptedPrecursorSet, PrecursorCandidate, PrecursorId};
 use crate::composition::Element;
 use crate::error::{Result, require_finite};
 use crate::rejection::RejectionCode;
