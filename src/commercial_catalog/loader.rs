@@ -242,114 +242,127 @@ pub(crate) fn load_csv_impl(
     Ok(rows.finish())
 }
 
+/// One CSV record, read by canonical column name.
+struct CsvRow<'a> {
+    record: &'a csv::StringRecord,
+    headers: &'a csv::StringRecord,
+    row: usize,
+}
+
+impl CsvRow<'_> {
+    /// The trimmed cell, or `None` if the column is absent or blank.
+    fn field(&self, name: &str) -> Option<String> {
+        self.headers
+            .iter()
+            .position(|h| h == name)
+            .and_then(|i| self.record.get(i))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    }
+
+    fn reject(&self, field_name: &str, reason: String, original_value: &str) -> RejectedOffer {
+        RejectedOffer {
+            row: self.row,
+            offer_id: self.field("offer_id").unwrap_or_default(),
+            field: field_name.to_string(),
+            reason,
+            original_value: original_value.to_string(),
+        }
+    }
+
+    fn required(&self, name: &str) -> Result<String, RejectedOffer> {
+        self.field(name)
+            .ok_or_else(|| self.reject(name, format!("missing required field '{name}'"), ""))
+    }
+
+    fn parse_opt<T>(&self, name: &str) -> Result<Option<T>, RejectedOffer>
+    where
+        T: std::str::FromStr,
+        T::Err: std::fmt::Display,
+    {
+        match self.field(name) {
+            None => Ok(None),
+            Some(s) => s
+                .parse::<T>()
+                .map(Some)
+                .map_err(|e| self.reject(name, e.to_string(), &s)),
+        }
+    }
+}
+
 fn parse_csv_offer_row(
     record: &csv::StringRecord,
     headers: &csv::StringRecord,
     row: usize,
 ) -> Result<CommercialPrecursorOffer, RejectedOffer> {
-    let index_of = |name: &str| headers.iter().position(|h| h == name);
-    let field = |name: &str| -> Option<String> {
-        index_of(name)
-            .and_then(|i| record.get(i))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    };
-    let reject = |field_name: &str, reason: String, original_value: &str| RejectedOffer {
+    let csv_row = CsvRow {
+        record,
+        headers,
         row,
-        offer_id: field("offer_id").unwrap_or_default(),
-        field: field_name.to_string(),
-        reason,
-        original_value: original_value.to_string(),
-    };
-    let required = |name: &str| -> Result<String, RejectedOffer> {
-        field(name).ok_or_else(|| reject(name, format!("missing required field '{name}'"), ""))
-    };
-    let parse_opt_f64 = |name: &str| -> Result<Option<f64>, RejectedOffer> {
-        match field(name) {
-            None => Ok(None),
-            Some(s) => s
-                .parse::<f64>()
-                .map(Some)
-                .map_err(|e| reject(name, e.to_string(), &s)),
-        }
-    };
-    let parse_opt_u32 = |name: &str| -> Result<Option<u32>, RejectedOffer> {
-        match field(name) {
-            None => Ok(None),
-            Some(s) => s
-                .parse::<u32>()
-                .map(Some)
-                .map_err(|e| reject(name, e.to_string(), &s)),
-        }
-    };
-    let parse_opt_u64 = |name: &str| -> Result<Option<u64>, RejectedOffer> {
-        match field(name) {
-            None => Ok(None),
-            Some(s) => s
-                .parse::<u64>()
-                .map(Some)
-                .map_err(|e| reject(name, e.to_string(), &s)),
-        }
     };
 
-    let offer_id = required("offer_id")?;
-    let manufacturer = required("manufacturer")?;
-    let product_name = required("product_name")?;
-    let formula = required("formula")?;
-    let source = required("source")?;
+    let offer_id = csv_row.required("offer_id")?;
+    let manufacturer = csv_row.required("manufacturer")?;
+    let product_name = csv_row.required("product_name")?;
+    let formula = csv_row.required("formula")?;
+    let source = csv_row.required("source")?;
 
     let composition =
-        parse_formula(&formula).map_err(|e| reject("formula", e.to_string(), &formula))?;
+        parse_formula(&formula).map_err(|e| csv_row.reject("formula", e.to_string(), &formula))?;
     let source_type = parse_source_type(&source).ok_or_else(|| {
-        reject(
+        csv_row.reject(
             "source",
             format!("'{source}' is not a recognized source type"),
             &source,
         )
     })?;
 
-    let purity = match field("purity_fraction") {
+    let purity = match csv_row.field("purity_fraction") {
         None => None,
         Some(s) => Some(
             s.parse::<f64>()
-                .map_err(|e| reject("purity_fraction", e.to_string(), &s))
+                .map_err(|e| csv_row.reject("purity_fraction", e.to_string(), &s))
                 .and_then(|v| {
-                    PurityFraction::new(v).map_err(|e| reject("purity_fraction", e.to_string(), &s))
+                    PurityFraction::new(v)
+                        .map_err(|e| csv_row.reject("purity_fraction", e.to_string(), &s))
                 })?,
         ),
     };
-    let package_mass = match parse_opt_f64("package_mass_g")? {
+    let package_mass = match csv_row.parse_opt::<f64>("package_mass_g")? {
         None => None,
         Some(v) => Some(
             PackageMass::new(v)
-                .map_err(|e| reject("package_mass_g", e.to_string(), &v.to_string()))?,
+                .map_err(|e| csv_row.reject("package_mass_g", e.to_string(), &v.to_string()))?,
         ),
     };
-    let price_minor_units = parse_opt_u64("price_minor_units")?;
-    let currency = match field("currency") {
+    let price_minor_units = csv_row.parse_opt::<u64>("price_minor_units")?;
+    let currency = match csv_row.field("currency") {
         None => None,
-        Some(s) => Some(CurrencyCode::new(&s).map_err(|e| reject("currency", e.to_string(), &s))?),
+        Some(s) => {
+            Some(CurrencyCode::new(&s).map_err(|e| csv_row.reject("currency", e.to_string(), &s))?)
+        }
     };
     let unit_price = validate_price(price_minor_units, currency)
-        .map_err(|reason| reject("price_minor_units", reason, ""))?;
-    let availability = match field("availability") {
+        .map_err(|reason| csv_row.reject("price_minor_units", reason, ""))?;
+    let availability = match csv_row.field("availability") {
         None => None,
         Some(s) => Some(parse_availability(&s).ok_or_else(|| {
-            reject(
+            csv_row.reject(
                 "availability",
                 format!("'{s}' is not a recognized availability status"),
                 &s,
             )
         })?),
     };
-    let lead_time_days = parse_opt_u32("lead_time_days")?;
-    let particle_size_min_um = parse_opt_f64("particle_size_min_um")?;
-    let particle_size_max_um = parse_opt_f64("particle_size_max_um")?;
+    let lead_time_days = csv_row.parse_opt::<u32>("lead_time_days")?;
+    let particle_size_min_um = csv_row.parse_opt::<f64>("particle_size_min_um")?;
+    let particle_size_max_um = csv_row.parse_opt::<f64>("particle_size_max_um")?;
     let particle_size_range_um = validate_particle_size(particle_size_min_um, particle_size_max_um)
-        .map_err(|e| reject("particle_size_min_um", e.to_string(), ""))?;
-    let cas_number = field("cas_number").map(|s| CasNumber::new(&s));
-    let tags: BTreeSet<String> = field("tags")
+        .map_err(|e| csv_row.reject("particle_size_min_um", e.to_string(), ""))?;
+    let cas_number = csv_row.field("cas_number").map(|s| CasNumber::new(&s));
+    let tags: BTreeSet<String> = csv_row
+        .field("tags")
         .map(|s| {
             s.split(';')
                 .map(str::trim)
@@ -367,26 +380,26 @@ fn parse_csv_offer_row(
         provenance: OfferProvenance {
             source_type,
             source_identifier: offer_id,
-            retrieved_at: field("retrieved_at"),
+            retrieved_at: csv_row.field("retrieved_at"),
             supplied_by: None,
             license_or_terms: None,
             checksum: None,
         },
         formula,
-        catalog_number: field("catalog_number"),
+        catalog_number: csv_row.field("catalog_number"),
         cas_number,
-        grade: field("grade"),
+        grade: csv_row.field("grade"),
         purity,
         package_mass,
         unit_price,
         availability,
         lead_time_days,
-        physical_form: field("physical_form"),
+        physical_form: csv_row.field("physical_form"),
         particle_size_range_um,
-        country_region: field("country_region"),
-        product_url: field("product_url"),
+        country_region: csv_row.field("country_region"),
+        product_url: csv_row.field("product_url"),
         tags,
-        notes: field("notes"),
+        notes: csv_row.field("notes"),
     })
 }
 
